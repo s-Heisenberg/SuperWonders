@@ -25,6 +25,7 @@ bool hdr_output();  // nvn_vk.cpp: the swapchain is scRGB (HDR output is active)
 }
 
 namespace nx::overlay {
+using localization::Message;
 
 namespace {
 
@@ -96,7 +97,7 @@ constexpr Labels kLabels[] = {
      "Interne resolutie wordt toegepast na opnieuw starten.", "FPS-limiet", "Systeem", "Geheugenopruimdrempel", "Laag-VRAM-profiel",
      "Start het spel opnieuw om het textuurprofiel toe te passen."},
     {"快速设置", "按 F1、Esc 或减号 + 加号关闭", "视频", "音频", "控制", "性能叠加层",
-     "窗口 / 输出大小", "内部解析度", "全屏", "窗口置顶", "游戏音量", "静音",
+     "窗口 / 输出大小", "内部分辨率", "全屏", "窗口置顶", "游戏音量", "静音",
      "游戏语言", "重新启动游戏以应用语言。", "按键布局", "A：下方     B：右侧", "A：右侧     B：下方",
      "重新启动游戏后应用内部解析度。", "帧率上限", "系统", "内存清理阈值", "低显存配置",
      "重新启动游戏以应用纹理配置。"},
@@ -188,6 +189,10 @@ constexpr const char* kPhysical[kControlCount] = {
     "A / Cross", "B / Circle", "X / Square", "Y / Triangle", "LB / L1", "RB / R1", "LT / L2", "RT / R2",
     "Start / +", "Back / -", "L3 / LS", "R3 / RS", "D-pad Left", "D-pad Up", "D-pad Right", "D-pad Down",
 };
+const char* action_name(int language, size_t action) {
+    return localization::text(language, kActions[action], "controls.action");
+}
+
 constexpr int kTabs = 8;
 
 namespace desc {
@@ -440,33 +445,33 @@ const char* translated_desc(const char* text, int lang) {
         if (text == desc::quit) return "Sluit het spel. Niet-opgeslagen voortgang gaat verloren. Selecteer twee keer.";
     }
     if (lang == 11) {
-        if (text == desc::language) return "此菜单的语言。";
-        if (text == desc::window_size) return "窗口的像素大小。全屏时不可用。";
-        if (text == desc::internal) return "内部渲染分辨率。较高数值需要更多显卡性能。重启后生效。";
-        if (text == desc::vsync) return "将帧与屏幕同步。关闭后可能出现画面撕裂。";
-        if (text == desc::frame_cap) return "最大帧率。较高数值需要性能足够的电脑和显示器。";
-        if (text == desc::fullscreen) return "切换全屏。也可以按 F11。";
-        if (text == desc::topmost) return "窗口置顶。Wayland 下不可用。";
+        if (text == desc::language) return "此菜单的显示语言。";
+        if (text == desc::window_size) return "游戏窗口的像素大小，全屏模式下不可用。";
+        if (text == desc::internal) return "游戏的渲染分辨率。原始模式由游戏自动选择，负载较高时会降低分辨率；较高分辨率更清晰，也需要更多显卡性能。屏幕原生模式按实际显示尺寸渲染，避免拉伸。重启游戏后生效。";
+        if (text == desc::vsync) return "控制画面帧如何显示。开启：等待显示器刷新，避免撕裂，配合 FreeSync/G-Sync 可保持流畅。快速：每次刷新显示最新一帧（默认）。自适应：通常等待刷新，帧延迟时直接显示。关闭：立即显示，可能出现撕裂。";
+        if (text == desc::frame_cap) return "最大帧率，可选 30、60、90、120、144 和 240 FPS。较高上限需要电脑和显示器能够持续支持；游戏逻辑仍按正常速度运行。";
+        if (text == desc::fullscreen) return "铺满整个屏幕，也可以按 F11 切换。";
+        if (text == desc::topmost) return "将游戏窗口保持在其他窗口之上。Wayland 下不可用。";
         if (text == desc::volume) return "游戏音量。";
-        if (text == desc::mute) return "不改变音量即可静音。";
-        if (text == desc::game_language) return "选择游戏语言。重启后生效。";
-        if (text == desc::preset) return "手柄 A 键的位置。";
-        if (text == desc::rumble) return "振动强度。0% 表示关闭。";
-        if (text == desc::key) return "选择后按下按键。Esc 取消。";
-        if (text == desc::pad) return "选择此操作的手柄按键。";
-        if (text == desc::metrics) return "显示性能面板。";
-        if (text == desc::fps) return "最近 60 帧的每秒帧数。";
-        if (text == desc::low) return "最近 300 帧中最慢 1% 的帧率。";
-        if (text == desc::speed) return "游戏速度：100% 为正常速度。";
-        if (text == desc::graph) return "最近 300 帧的耗时，范围为 0 至 50 毫秒。";
-        if (text == desc::position) return "性能面板的位置。";
-        if (text == desc::memory) return "超过阈值时 Vulkan 会释放未使用的图像。这不是直接的显存上限。";
-        if (text == desc::upscaler) return "图像放大方式。FSR 1 可保持边缘清晰。";
-        if (text == desc::antialiasing) return "平滑锯齿。FXAA 可能稍微模糊细节。";
-        if (text == desc::anisotropy) return "提高斜向纹理清晰度。重启后生效。";
-        if (text == desc::sharpness) return "调整 FSR 1 锐度。";
-        if (text == desc::low_vram) return "压缩解码后的纹理以节省显存。重启后生效。";
-        if (text == desc::quit) return "退出游戏。未保存的进度将丢失。请选择两次确认。";
+        if (text == desc::mute) return "在不更改音量设置的情况下静音。";
+        if (text == desc::game_language) return "选择游戏文字的语言，重启游戏后生效。";
+        if (text == desc::preset) return "选择手柄 A 键的位置。Xbox / DualSense：位于下方。Nintendo：位于右侧，与 Switch 手柄相同。";
+        if (text == desc::rumble) return "游戏触发震动时的手柄震动强度。0% 表示关闭。";
+        if (text == desc::key) return "选中后按下要绑定的键。按 Esc 取消。";
+        if (text == desc::pad) return "此操作对应的手柄按键。左右选择其他按键；选回当前布局的默认按键即可清除自定义绑定。";
+        if (text == desc::metrics) return "在屏幕角落显示性能面板。";
+        if (text == desc::fps) return "最近 60 帧的平均每秒帧数。";
+        if (text == desc::low) return "最近 300 帧中最慢 1% 的帧率，用于反映卡顿。";
+        if (text == desc::speed) return "游戏相对于自身目标速度的运行速度。100% 表示全速运行。";
+        if (text == desc::graph) return "最近 300 帧中每一帧的耗时，显示范围为 0 至 50 毫秒。";
+        if (text == desc::position) return "性能面板所在的屏幕角落。";
+        if (text == desc::memory) return "桌面平台超过此阈值时，会请求 Vulkan 释放未使用的可复用图像缓存，游戏继续运行。Android 将此值用作安全停止阈值。它无法释放正在使用的纹理，也不是直接的显存上限。";
+        if (text == desc::upscaler) return "游戏画面小于窗口时的放大方式，例如较低的内部分辨率，或超过 1080p 的全屏显示。FSR 1（AMD FidelityFX Super Resolution）可保持边缘清晰；双线性采用普通拉伸。";
+        if (text == desc::antialiasing) return "平滑最终画面的锯齿边缘。FXAA 速度较快，但可能模糊细节；SMAA 可保持纹理和界面更清晰。";
+        if (text == desc::anisotropy) return "保持斜向表面的纹理清晰。游戏默认使用游戏自身的设置；较高倍数会略微增加显卡负载。重启游戏后生效。";
+        if (text == desc::sharpness) return "FSR 1 的锐化强度。越高则边缘对比越强、画面越锐利；越低则画面越柔和。";
+        if (text == desc::low_vram) return "适用于显存较少的显卡：将解码后的纹理保持为 BC3 压缩格式，以少量画质损失换取更低的显存占用。重启游戏后生效。";
+        if (text == desc::quit) return "关闭游戏。上次保存后尚未保存的进度将丢失。请选择两次确认。";
     }
     if (lang == 12) {
         if (text == desc::language) return "此選單的語言。";
@@ -1235,7 +1240,7 @@ void video(MenuContext& c, const Labels& l) {
     if (rows::choice(l.internal_resolution, &internal_ui, internal_opts, 10, 0,
                      translated_desc(desc::internal, lang)))
         s.internal_resolution = kInternalOrder[internal_ui], settings_changed(true), ui::notify(l.restart_note);
-    const char* upscalers[] = {"Bilinear", "FSR 1"};
+    const char* upscalers[] = {ui::text(Message::Bilinear), "FSR 1"};
     if (rows::choice(kCommon[lang][3], &s.upscaler, upscalers, 2, kDefaults.upscaler, translated_desc(desc::upscaler, lang))) settings_changed(true);
     rows::indent(1);
     if (s.upscaler != 1) rows::disable_next();
@@ -1243,10 +1248,10 @@ void video(MenuContext& c, const Labels& l) {
     if (rows::integer(kCommon[lang][4], &sharp, 0, 200, 5, 200 - kDefaults.fsr_sharpness, "%d%%", translated_desc(desc::sharpness, lang)))
         s.fsr_sharpness = 200 - sharp, settings_changed(true);
     rows::indent(-1);
-    const char* aa[] = {"Off", "FXAA", "SMAA"};
+    const char* aa[] = {ui::text(Message::Off), "FXAA", "SMAA"};
     if (rows::choice(kCommon[lang][5], &s.antialiasing, aa, 3, kDefaults.antialiasing, translated_desc(desc::antialiasing, lang)))
         settings_changed(true);
-    const char* af_names[] = {"Game default", "2x", "4x", "8x", "16x"};
+    const char* af_names[] = {ui::text(Message::GameDefault), "2x", "4x", "8x", "16x"};
     const int af_levels[] = {0, 2, 4, 8, 16};
     int af = 0;
     for (int i = 0; i < 5; ++i)
@@ -1283,7 +1288,7 @@ void video(MenuContext& c, const Labels& l) {
     hdr_rows(s, lang);
 #endif
     rows::section(kCommon[lang][2]);
-    const char* vsync_names[] = {"On", "Fast", "Adaptive", "Off"};
+    const char* vsync_names[] = {ui::text(Message::On), ui::text(Message::Fast), ui::text(Message::Adaptive), ui::text(Message::Off)};
     if (rows::choice(kCommon[lang][7], &s.vsync, vsync_names, 4, kDefaults.vsync, translated_desc(desc::vsync, lang))) settings_changed(true);
     const char* caps[] = {"30 fps", "60 fps", "90 fps", "120 fps", "144 fps", "240 fps"};
     constexpr int cap_values[] = {30, 60, 90, 120, 144, 240};
@@ -1402,8 +1407,13 @@ void audio(MenuContext& c, const Labels& l) {
         settings_changed(true);
     rows::indent(-1);
     rows::section(l.game_language);
+    const char* game_language_names[std::size(kGameLanguageNames)];
+    std::copy(std::begin(kGameLanguageNames), std::end(kGameLanguageNames), game_language_names);
+    game_language_names[10] = ui::text(kGameLanguageNames[10]);
+    game_language_names[11] = ui::text(kGameLanguageNames[11]);
+    game_language_names[16] = ui::text(kGameLanguageNames[16]);
     const int game_lang_count = overlay::game_version() == "1.2.1" ? int(std::size(kGameLanguageNames)) : 16;
-    if (rows::choice(l.game_language, &s.game_language, kGameLanguageNames, game_lang_count,
+    if (rows::choice(l.game_language, &s.game_language, game_language_names, game_lang_count,
                      kDefaults.game_language, translated_desc(desc::game_language, lang)))
         settings_changed(true), ui::notify(l.game_language_restart);
     rows::section(kExtraUiText[lang].reset_sec);
@@ -1474,7 +1484,7 @@ void controls(MenuContext& c, const Labels& l) {
     std::array<std::string, 4> device_labels;
     const char* options[7] = {t.automatic, t.none, t.keyboard, nullptr, nullptr, nullptr, nullptr};
     for (int i = 0; i < 4; ++i) {
-        device_labels[i] = "Pad " + std::to_string(i + 1) + (device_names[i].empty() ? std::string(" (") + t.offline + ")" : ": " + device_names[i]);
+        device_labels[i] = ui::text(Message::Pad) + std::to_string(i + 1) + (device_names[i].empty() ? std::string(" (") + t.offline + ")" : ": " + device_names[i]);
         options[i + 3] = device_labels[i].c_str();
     }
     for (int player = 0; player < 4; ++player) {
@@ -1492,7 +1502,7 @@ void controls(MenuContext& c, const Labels& l) {
     std::array<std::string, 4> slot_strings;
     const char* slots[4] = {};
     for (int i = 0; i < 4; ++i) {
-        slot_strings[i] = "Pad " + std::to_string(i + 1) +
+        slot_strings[i] = ui::text(Message::Pad) + std::to_string(i + 1) +
                           (device_names[i].empty() ? std::string(" (") + t.offline + ")" : ": " + device_names[i]);
         slots[i] = slot_strings[i].c_str();
     }
@@ -1524,7 +1534,7 @@ void controls(MenuContext& c, const Labels& l) {
             {"Встряхивание мышью (гиро)", "Встряхивание мыши активирует движение (вращение) и скрывает курсор в игре."},
             {"Fare sallama (jiroskop)", "Fareyi sallamak hareket kontrolünü (dönüş) tetikler ve oyunda imleci gizler."},
             {"Muis schudden (gyro)", "De muis schudden activeert bewegingsbesturing (draaien) en verbergt de cursor in-game."},
-            {"Mouse 体感 (Gyro)", "快速移动 Mouse 即可启用体感操作，并在游戏中不显示光标。"},
+            {"鼠标体感（陀螺仪）", "快速晃动鼠标可触发体感摇晃（旋转），并在游戏中隐藏光标。"},
             {"Mouse 體感 (Gyro)", "快速移動 Mouse 即可啟用體感操作，並在遊戲中不顯示游標。"},
         };
         if (rows::toggle(kMouseGyroText[lang][0], &s.mouse_gyro, kDefaults.mouse_gyro, kMouseGyroText[lang][1]))
@@ -1574,6 +1584,10 @@ void controls(MenuContext& c, const Labels& l) {
     std::array<std::string, 4> face_labels;
     const char* physical[kControlCount];
     for (size_t i = 0; i < kControlCount; ++i) physical[i] = kPhysical[i];
+    physical[8] = ui::text(kPhysical[8], "controls.physical");
+    physical[9] = ui::text(kPhysical[9], "controls.physical");
+    physical[10] = ui::text(kPhysical[10], "controls.physical");
+    physical[11] = ui::text(kPhysical[11], "controls.physical");
     constexpr const char* face_letters[] = {"A", "B", "X", "Y"};
     for (size_t i = 0; i < 4; ++i) {
         face_labels[i] = std::string(face_letters[i]) + " / " + kInputDirections[lang][i + 4];
@@ -1584,7 +1598,7 @@ void controls(MenuContext& c, const Labels& l) {
         int phys = controller_binding_for_slot(s, size_t(edit_slot), a);
         const int def = default_controller_binding(a, slot_preset);
         char id[128];
-        std::snprintf(id, sizeof id, "%s###pad%zu", a >= 12 ? kInputDirections[lang][a - 12] : kActions[a], a);
+        std::snprintf(id, sizeof id, "%s###pad%zu", a >= 12 ? kInputDirections[lang][a - 12] : action_name(lang, a), a);
         if (rows::choice(id, &phys, physical, int(kControlCount), def, translated_desc(desc::pad, lang))) {
             if (edit_slot == 0) {
                 s.controller_bindings[a] = phys;
@@ -1601,7 +1615,7 @@ void controls(MenuContext& c, const Labels& l) {
     rows::section(kHeaders[lang][0]);
     for (size_t a = 0; a < kControlCount; ++a) {
         char id[128];
-        std::snprintf(id, sizeof id, "%s###key%zu", a >= 12 ? kInputDirections[lang][a - 12] : kActions[a], a);
+        std::snprintf(id, sizeof id, "%s###key%zu", a >= 12 ? kInputDirections[lang][a - 12] : action_name(lang, a), a);
         const bool waiting = c.capture_action == int(a);
         const char* name = waiting ? t.press_key : c.host.key_name ? c.host.key_name(s.keyboard_bindings[a]) : "?";
         if (rows::action(id, name, translated_desc(desc::key, lang), true, waiting)) c.capture_action = int(a);  // overlay.cpp takes the next key
@@ -1660,7 +1674,7 @@ void controls(MenuContext& c, const Labels& l) {
             {"結束遊戲（控制器）", "在標題畫面按住以結束遊戲的控制器按鍵。"},
         };
         const char* quit_btns[kControlCount];
-        for (size_t i = 0; i < 12; ++i) quit_btns[i] = kActions[i];
+        for (size_t i = 0; i < 12; ++i) quit_btns[i] = action_name(lang, i);
         for (size_t i = 0; i < 4; ++i) quit_btns[12 + i] = kInputDirections[lang][i];
         int qbtn = std::clamp(s.title_quit_button, 0, int(kControlCount) - 1);
         if (rows::choice(kTitleQuitBtnText[lang][0], &qbtn, quit_btns, int(kControlCount), kDefaults.title_quit_button,
@@ -1775,7 +1789,7 @@ void system_tab(MenuContext& c, const Labels& l) {
         "在 Discord 上显示《超级马力欧兄弟 惊奇》的游玩状态。",
         "在 Discord 上顯示《超級瑪利歐兄弟 驚奇》的遊玩狀態。",
     };
-    if (rows::toggle("Discord Rich Presence", &s.discord_rpc, kDefaults.discord_rpc, kDiscordDesc[lang]))
+    if (rows::toggle(ui::text(Message::DiscordRichPresence), &s.discord_rpc, kDefaults.discord_rpc, kDiscordDesc[lang]))
         settings_changed(true);
     {
         constexpr const char* kBgPauseText[13][2] = {
@@ -1896,7 +1910,7 @@ void system_tab(MenuContext& c, const Labels& l) {
     static double armed_at = -10;
     const bool armed = ImGui::GetTime() - armed_at < 4.0;
     rows::section(kCommon[lang][9]);
-    if (rows::action(kCommon[lang][10], armed ? "Press again to quit" : "", translated_desc(desc::quit, lang), true, armed)) {
+    if (rows::action(kCommon[lang][10], armed ? ui::text(Message::PressAgainToQuit) : "", translated_desc(desc::quit, lang), true, armed)) {
         if (armed) log("overlay: quit from the menu"), plat::exit_process(0);
         armed_at = ImGui::GetTime();
     }
@@ -2440,7 +2454,7 @@ void draw_menu(MenuContext& c) {
         // Place the theme color toggle button neatly beside the close button in the top-right header.
         const float close_w = 44 * k;
         const float btn_fs = ImGui::GetFontSize() * 0.84f;
-        const ImVec2 ts = ui::body()->CalcTextSizeA(btn_fs, FLT_MAX, 0, ui::theme().name);
+        const ImVec2 ts = ui::body()->CalcTextSizeA(btn_fs, FLT_MAX, 0, ui::theme_name(ui::theme_index()));
         const float theme_w = 28 * k + 11 * k + 8 * k + ts.x;
         const float right_x = ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - close_w - 12 * k - theme_w;
         ImGui::SameLine(right_x);
@@ -2453,7 +2467,7 @@ void draw_menu(MenuContext& c) {
     ImGui::Dummy(ImVec2(0, 4 * k));
 
     const int lang_idx = std::clamp(s.language, 0, 12);
-    const char* names[kTabs] = {l.video, l.audio, l.controls, l.overlay, l.system, kNetworkLabels[lang_idx].tab, "Speedrun",
+    const char* names[kTabs] = {l.video, l.audio, l.controls, l.overlay, l.system, kNetworkLabels[lang_idx].tab, ui::text(Message::Speedrun),
                                 kDebugLabels[lang_idx].tab};
     int current = -1;
     // Tabs follow the keyboard / controller focus: moving onto a tab with the arrows or the D-pad shows it (next
@@ -2536,7 +2550,7 @@ void draw_menu(MenuContext& c) {
     const float fy = wp.y + ImGui::GetWindowHeight() - footer * 0.5f - 4 * k;
     wdl->AddLine(ImVec2(wp.x + 28 * k, fy - footer * 0.5f + 4 * k),
                  ImVec2(wp.x + ImGui::GetWindowWidth() - 28 * k, fy - footer * 0.5f + 4 * k), ui::fade(IM_COL32(255, 255, 255, 26)));
-    const ui::Hint list[] = {{"A", "Select"}, {"B", "Back"}, {"L", ""}, {"R", "Tab"}, {"\xe2\x80\x93 +", "Close"},
+    const ui::Hint list[] = {{"A", ui::text(Message::Select)}, {"B", ui::text(Message::Back)}, {"L", ""}, {"R", ui::text(Message::Tab)}, {"\xe2\x80\x93 +", ui::text(Message::Close)},
                              {nullptr, "F1 / Esc"}};
     ui::hints(wdl, wp.x + ImGui::GetWindowWidth() * 0.5f, fy, 30 * k, list, int(sizeof list / sizeof list[0]));
     ImGui::End();

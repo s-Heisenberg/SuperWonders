@@ -9,6 +9,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -30,6 +31,7 @@
 #include "discord_rpc.h"
 #include "imgui.h"
 #include "launcher/game_version.h"
+#include "localization.h"
 #include "launcher/test_pad.h"
 #include "launcher/updates.h"
 #include "nvn/nvn_vk.h"
@@ -44,6 +46,7 @@
 namespace fs = std::filesystem;
 
 namespace nx::launcher {
+using localization::Message;
 
 namespace ui = overlay::ui;
 namespace rows = overlay::rows;
@@ -232,9 +235,9 @@ struct Status {
     std::string why;
 };
 
-Status check_status(const Kit& kit) {
+Status check_status(const Kit& kit, int language = 0) {
     const fs::path d = u8(plat::data_root());
-    const OutputInfo out = inspect_output_dir(d, NX_GAMELIB_FILE, game_lib_path());
+    const OutputInfo out = inspect_output_dir(d, NX_GAMELIB_FILE, game_lib_path(), language);
     Status s;
     s.installed_version = out.installed_version;
     if (!out.ready) {
@@ -247,7 +250,7 @@ Status check_status(const Kit& kit) {
         std::string abi_why;
         if (!probe_game_lib(local_lib, abi_why)) {
             s.ready = Ready::Rebuild;
-            s.why = abi_why.empty() ? "This version of SuperWonders requires rebuilding the game code." : abi_why;
+            s.why = abi_why.empty() ? localization::text(language, Message::GameCodeRebuildRequired) : abi_why;
             return s;
         }
         s.kit_outdated = true;
@@ -530,11 +533,12 @@ const char* const kLauncherText[10][LtTextCount] = {
      "İptal", "Yeniden kur", "Ekran görüntüsü klasörünü aç"},
 };
 
+
 const char* lt(LauncherText text) {
     const int language = overlay::menu_language();
+    if (const char* translated = localization::find(language, kLauncherText[0][text], "launcher")) return translated;
     if (language >= 10) {
-        // Translate the launcher's main navigation for the newly added locales;
-        // less common setup/help strings fall back to English for now.
+        // Preserve the existing navigation translations for the other added locales.
         static constexpr const char* navigation[3][6] = {
             {"Spelen", "Spelbestanden", "Instellingen", "Mods", "Updates", "Afsluiten"},
             {"开始游戏", "游戏文件", "设置", "模组", "更新", "退出"},
@@ -542,7 +546,7 @@ const char* lt(LauncherText text) {
         };
         if (text >= LtPlay && text <= LtQuit) return navigation[language - 10][text - LtPlay];
     }
-    // The existing launcher help and setup text has no Dutch or Chinese translation yet.
+    // Keep the existing fallback for locales whose full launcher table is still missing.
     const int safe_language = std::min(language, 9);
     return kLauncherText[safe_language][text];
 }
@@ -555,6 +559,7 @@ struct State {
     std::atomic<int> page{PagePlay};
     std::atomic<bool> play{false}, quit{false};
     bool config_mode = false;
+    int info_language = -1;  // locale of cached version/status descriptions
     Job job;
     std::mutex pick_lock;
     std::string picked_exefs, picked_romfs, picked_output;  // from the folder picker's thread
@@ -585,13 +590,15 @@ struct State {
 State* g = nullptr;
 
 void refresh_input_versions() {
-    g->exefs_info = inspect_exefs(u8(g->config.exefs));
-    g->romfs_info = inspect_romfs(u8(g->config.romfs));
-    g->pair_info = evaluate_pair(g->exefs_info, g->romfs_info);
+    const int language = overlay::menu_language();
+    g->exefs_info = inspect_exefs(u8(g->config.exefs), language);
+    g->romfs_info = inspect_romfs(u8(g->config.romfs), language);
+    g->pair_info = evaluate_pair(g->exefs_info, g->romfs_info, language);
+    g->info_language = language;
 }
 
 void refresh_status() {
-    g->status = check_status(g->kit);
+    g->status = check_status(g->kit, overlay::menu_language());
     g->mods = list_mods();
     refresh_input_versions();
     const std::string& active_ver =
@@ -602,7 +609,7 @@ void refresh_status() {
 
 void apply_output_folder(const std::string& dir) {
     if (!plat::set_data_root(dir)) {
-        g->note = "Couldn't use output folder: " + dir;
+        g->note = ui::text(Message::CouldnTUseOutputFolder) + dir;
         return;
     }
     plat::reload_pc_settings();
@@ -614,11 +621,11 @@ void apply_output_folder(const std::string& dir) {
     if (g->job.result > 0) g->job.result = -1;
     refresh_status();
     if (g->status.ready == Ready::Yes) {
-        g->note = "Output folder ready" +
+        g->note = ui::text(Message::OutputFolderReady) +
                   (g->status.installed_version.empty() ? std::string() : " (" + g->status.installed_version + ")") +
-                  " - no recompilation needed.";
+                  ui::text(Message::NoRecompilationNeeded);
     } else {
-        g->note = "Output folder set: " + plat::data_root();
+        g->note = ui::text(Message::OutputFolderSet) + plat::data_root();
     }
     log("launcher: output folder %s (ready=%s, version=%s)", plat::data_root().c_str(),
         g->status.ready == Ready::Yes ? "yes" : "no",
@@ -655,7 +662,7 @@ bool folder_has(const std::string& dir, const char* name) {
 
 void start_setup() {
     if (g->kit.script.empty()) {
-        g->note = "This build of SuperWonders has no game-build folder, so it can't set the game up.";
+        g->note = ui::text(Message::GameBuildKitMissing);
         return;
     }
     save_config(g->config);
@@ -690,6 +697,42 @@ void backdrop(ImDrawList* dl, ImVec2 ds) {
     }
 }
 
+// Translate the progress card without changing the builder's progress protocol or logs.
+std::string setup_step_text(const std::string& original) {
+    const int language = overlay::menu_language();
+    if (const char* translated = localization::find(language, original.c_str(), "setup")) return translated;
+    unsigned long long done = 0, total = 0;
+    char line[160];
+    if (std::sscanf(original.c_str(), "Copying the game's files (%llu of %llu MB)", &done, &total) == 2) {
+        if (const char* format = localization::find(language, Message::SetupCopyingGameFilesProgress)) {
+            std::snprintf(line, sizeof line, format, done, total);
+            return line;
+        }
+    }
+    if (std::sscanf(original.c_str(), "Compiling the game code (%llu of %llu", &done, &total) == 2) {
+        if (const char* format = localization::find(language, Message::SetupCompilingGameCodeProgress)) {
+            std::snprintf(line, sizeof line, format, done, total);
+            return line;
+        }
+    }
+    if (std::sscanf(original.c_str(), "Your game is set up (%llu s)", &done) == 1) {
+        if (const char* format = localization::find(language, Message::SetupGameReadyTime)) {
+            std::snprintf(line, sizeof line, format, done);
+            return line;
+        }
+    }
+    if (std::sscanf(original.c_str(), "The game code is built (%llu s)", &done) == 1) {
+        if (const char* format = localization::find(language, Message::SetupGameBuiltTime)) {
+            std::snprintf(line, sizeof line, format, done);
+            return line;
+        }
+    }
+    const std::string recompiling = "Recompiling ", recompiled = "Recompiled ";
+    if (original.rfind(recompiling, 0) == 0) return localization::text(language, recompiling.c_str(), "setup") + original.substr(recompiling.size());
+    if (original.rfind(recompiled, 0) == 0) return localization::text(language, recompiled.c_str(), "setup") + original.substr(recompiled.size());
+    return original;
+}
+
 // The setup's progress: a minimalist card matching the in-game settings aesthetic.
 void progress_card(ImDrawList* dl, ImVec2 p0, ImVec2 p1) {
     const ui::Theme& th = ui::theme();
@@ -700,14 +743,14 @@ void progress_card(ImDrawList* dl, ImVec2 p0, ImVec2 p1) {
     std::string what;
     {
         std::lock_guard lk(g->job.lock);
-        what = g->job.what;
+        what = setup_step_text(g->job.what);
     }
     ImFont* tf = ui::title();
     ImFont* bf = ui::body();
     const float tfs = 42 * k, sfs = 25 * k;
     dl->AddRectFilled(p0, p1, th.card, 14 * k);
     dl->AddRect(p0, p1, ui::fade(IM_COL32(255, 255, 255, 22)), 14 * k, 0, std::max(1.0f, k));
-    const char* title = "Setting up your game";
+    const char* title = ui::text(Message::SettingUpYourGame);
     const ImVec2 ts = tf->CalcTextSizeA(tfs, FLT_MAX, 0, title);
     dl->AddText(tf, tfs, {(p0.x + p1.x - ts.x) * 0.5f, p0.y + 40 * k}, th.text, title);
     const ImVec2 ba(p0.x + 48 * k, p0.y + 40 * k + ts.y + 28 * k), bb(p1.x - 48 * k, ba.y + 18 * k);
@@ -718,7 +761,7 @@ void progress_card(ImDrawList* dl, ImVec2 p0, ImVec2 p1) {
                   int(secs) % 60);
     const ImVec2 ls = bf->CalcTextSizeA(sfs, FLT_MAX, 0, line);
     dl->AddText(bf, sfs, {(p0.x + p1.x - ls.x) * 0.5f, bb.y + 26 * k}, th.text_dim, line);
-    const char* note = "This happens once, and again only after an update that needs it. It takes about 15 minutes.";
+    const char* note = ui::text(Message::SetupDurationHelp);
     const ImVec2 ns = bf->CalcTextSizeA(sfs * 0.9f, FLT_MAX, 0, note);
     dl->AddText(bf, sfs * 0.9f, {(p0.x + p1.x - ns.x) * 0.5f, bb.y + 26 * k + ls.y + 16 * k},
                 ui::mix(th.text_off, th.text_dim, 0.4f), note);
@@ -730,15 +773,14 @@ void page_play() {
     const bool ready = g->status.ready == Ready::Yes;
     if (!ready) rows::disable_next();
     if (rows::action(lt(LtPlay), ready ? lt(LtStart) : lt(LtSetUpFirst),
-                     ready ? "Start Super Mario Bros. Wonder." : "Your game files aren't set up yet: open Game files.",
+                     ready ? ui::text(Message::StartSuperMarioBrosWonder) : ui::text(Message::YourGameFilesArenTSetUpYetOpenGameFiles),
                      true, ready))
         g->play = true;
-    if (!ready && rows::action(lt(LtSetUpGameFiles), "", "Pick your ExeFS and RomFS folders and set the game up."))
+    if (!ready && rows::action(lt(LtSetUpGameFiles), "", ui::text(Message::PickYourExeFSAndRomFSFoldersAndSetTheGameUp)))
         g->page = PageFiles, rows::focus_first();
     rows::section(lt(LtAbout));
     rows::action(lt(LtVersion), NX_VERSION_STRING,
-                 "SuperWonders, a static recompilation of Super Mario Bros. Wonder (1.0.0 / 1.2.1) for PC. Nothing of the "
-                 "game ships with it: it's set up from your own copy.",
+                 ui::text(Message::AboutSuperWonders),
                  true);
     rows::end();
 }
@@ -817,9 +859,9 @@ void page_browse() {
     const std::string& dir = g->browse_dir;
     if (g->browse_inspected != dir) {
         g->browse_inspected = dir;
-        if (exefs) g->browse_exefs_info = dir.empty() ? ExefsInfo{} : inspect_exefs(u8(dir));
-        else if (romfs) g->browse_romfs_info = dir.empty() ? RomfsInfo{} : inspect_romfs(u8(dir));
-        else if (output) g->browse_output_info = dir.empty() ? OutputInfo{} : inspect_output_dir(u8(dir), NX_GAMELIB_FILE);
+        if (exefs) g->browse_exefs_info = dir.empty() ? ExefsInfo{} : inspect_exefs(u8(dir), overlay::menu_language());
+        else if (romfs) g->browse_romfs_info = dir.empty() ? RomfsInfo{} : inspect_romfs(u8(dir), overlay::menu_language());
+        else if (output) g->browse_output_info = dir.empty() ? OutputInfo{} : inspect_output_dir(u8(dir), NX_GAMELIB_FILE, {}, overlay::menu_language());
     }
     rows::begin("##browse", ImGui::GetContentRegionAvail().y);
     rows::section(exefs ? lt(LtChooseExeFS) : romfs ? lt(LtChooseRomFS) : lt(LtChooseOutput));
@@ -827,28 +869,27 @@ void page_browse() {
     const bool ok = exefs   ? (folder_has(dir, "main") && folder_has(dir, "sdk"))
                     : romfs ? folder_has(dir, "Shader")
                             : (!dir.empty() && fs::is_directory(u8(dir), ec));
-    const std::string where = dir.empty() ? std::string("This PC") : fit_path(dir, lt(LtUseFolder));
+    const std::string where = dir.empty() ? std::string(ui::text(Message::ThisPC)) : fit_path(dir, lt(LtUseFolder));
     std::string use_desc;
     if (!ok) {
-        use_desc = exefs   ? "Not an ExeFS folder: it has no main and sdk."
-                   : romfs ? "Not a RomFS folder: it has no Shader folder."
-                           : "Choose an existing folder (or open a drive first).";
+        use_desc = exefs   ? ui::text(Message::NotAnExeFSFolderItHasNoMainAndSdk)
+                   : romfs ? ui::text(Message::NotARomFSFolderItHasNoShaderFolder)
+                           : ui::text(Message::ChooseAnExistingFolderOrOpenADriveFirst);
     } else if (exefs) {
-        use_desc = "Use this ExeFS folder.\nDetected: " + g->browse_exefs_info.summary;
+        use_desc = ui::text(Message::UseThisExeFSFolderDetected) + g->browse_exefs_info.summary;
         if (!g->browse_exefs_info.build_id.empty())
-            use_desc += "\nBuild ID: " + g->browse_exefs_info.build_id.substr(0, 16);
+            use_desc += ui::text(Message::BuildID) + g->browse_exefs_info.build_id.substr(0, 16);
     } else if (romfs) {
-        use_desc = "Use this RomFS folder.\nDetected: " + g->browse_romfs_info.summary;
+        use_desc = ui::text(Message::UseThisRomFSFolderDetected) + g->browse_romfs_info.summary;
     } else {
         if (g->browse_output_info.ready) {
-            use_desc = "Use this output folder.\nAll compiled game files are already present" +
+            use_desc = ui::text(Message::UseReadyOutputFolderHelp) +
                        (g->browse_output_info.installed_version.empty()
                             ? std::string()
                             : " (" + g->browse_output_info.installed_version + ")") +
-                       " - no recompilation needed.";
+                       ui::text(Message::NoRecompilationNeeded);
         } else {
-            use_desc = "Use this output folder.\nCompiled files (game code, shaders, extracted RomFS, saves and "
-                       "settings) will be saved here.";
+            use_desc = ui::text(Message::UseOutputFolderHelp);
         }
     }
     if (!dir.empty()) use_desc += "\n\n" + dir;
@@ -867,27 +908,27 @@ void page_browse() {
         rows::end();
         return;
     }
-    if (!dir.empty() && rows::action(lt(LtUpFolder), "", "The folder above this one.", true)) {
+    if (!dir.empty() && rows::action(lt(LtUpFolder), "", ui::text(Message::TheFolderAboveThisOne), true)) {
         const fs::path p = u8(dir);
         g->browse_dir = p.has_parent_path() && p.parent_path() != p ? str(p.parent_path()) : "";
         if (g->browse_dir == dir) g->browse_dir.clear();  // (a drive's root: up to the drives)
         rows::focus_first();
     }
-    if (rows::action(lt(LtHomeFolder), "", "Your home folder.", true)) g->browse_dir = home_folder(), rows::focus_first();
+    if (rows::action(lt(LtHomeFolder), "", ui::text(Message::YourHomeFolder), true)) g->browse_dir = home_folder(), rows::focus_first();
     rows::section(dir.empty() ? lt(LtDrives) : lt(LtFoldersHere));
-    if (g->browse_list.empty()) rows::action("(no folders here)", "", "This folder has no folders in it.", false);
+    if (g->browse_list.empty()) rows::action(ui::text(Message::NoFoldersHere), "", ui::text(Message::ThisFolderHasNoFoldersInIt), false);
     std::string go;
     for (const std::string& n : g->browse_list)
-        if (rows::action(n.c_str(), "", "Open this folder.", false)) go = n;
+        if (rows::action(n.c_str(), "", ui::text(Message::OpenThisFolder), false)) go = n;
     if (!go.empty()) {
         g->browse_dir = dir.empty() ? go : str(u8(dir) / u8(go));
         rows::focus_first();
     }
     rows::section(lt(LtOtherWays));
-    if (rows::action(lt(LtSystemPicker), "", "Choose the folder in the system's own window (a mouse helps).",
+    if (rows::action(lt(LtSystemPicker), "", ui::text(Message::SystemFolderPickerHelp),
                      true)) {
-        const char* title = exefs ? "Your ExeFS folder (main, sdk)"
-                                  : romfs ? "Your RomFS folder" : "Choose the output data folder";
+        const char* title = exefs ? ui::text(Message::YourExeFSFolderMainSdk)
+                                  : romfs ? ui::text(Message::YourRomFSFolder) : ui::text(Message::ChooseTheOutputDataFolder);
         plat::pick_folder(title, dir, [mode](std::string p) {
             std::lock_guard lk(g->pick_lock);
             if (mode == 1) g->picked_exefs = std::move(p);
@@ -897,13 +938,13 @@ void page_browse() {
     }
     if (output && plat::data_root() != plat::default_data_root() &&
         rows::action(lt(LtResetDefault), "",
-                     ("Switch back to the default folder:\n" + plat::default_data_root()).c_str(), true)) {
+                     (ui::text(Message::SwitchBackToTheDefaultFolder) + plat::default_data_root()).c_str(), true)) {
         apply_output_folder(plat::default_data_root());
         browse_close();
         rows::end();
         return;
     }
-    if (rows::action(lt(LtCancel), "", "Back, without changing the folder (B).", true)) browse_close();
+    if (rows::action(lt(LtCancel), "", ui::text(Message::BackWithoutChangingTheFolderB), true)) browse_close();
     rows::end();
 }
 
@@ -914,33 +955,31 @@ void page_files() {
     const std::string cur_out = plat::data_root();
     const std::string out_val = fit_path(cur_out, lt(LtOutputFolder));
     std::string out_desc =
-        "Where SuperWonders places everything compiled from ExeFS and RomFS (game code, shaders, extracted files), plus "
-        "your saves and settings.\n"
-        "If you select an output folder that already contains everything needed, you won't have to recompile.";
+        ui::text(Message::OutputFolderHelp);
     if (g->status.ready == Ready::Yes) {
-        out_desc += "\n\nStatus: Ready to play" +
+        out_desc += ui::text(Message::StatusReadyToPlay) +
                     (g->status.installed_version.empty() ? std::string() : " (Wonder " + g->status.installed_version + ")");
     } else {
-        out_desc += "\n\nStatus: " + g->status.why;
+        out_desc += ui::text(Message::Status) + g->status.why;
     }
-    out_desc += "\nNow: " + cur_out;
+    out_desc += ui::text(Message::Now) + cur_out;
     if (rows::action(lt(LtOutputFolder), out_val.c_str(), out_desc.c_str(), true, g->status.ready == Ready::Yes))
         browse_open(3);
 
     const std::string exefs = g->config.exefs.empty() ? lt(LtChoose) : fit_path(g->config.exefs, lt(LtExeFS));
     std::string exefs_desc =
-        "The ExeFS folder of your own copy of the game (versions 1.0.0 and 1.2.1 supported). It holds main and sdk.";
+        ui::text(Message::ExefsFolderHelp);
     if (!g->config.exefs.empty()) {
-        exefs_desc += "\n\nVersion: " + g->exefs_info.summary;
-        if (!g->exefs_info.build_id.empty()) exefs_desc += "\nBuild ID: " + g->exefs_info.build_id.substr(0, 16);
-        exefs_desc += "\nNow: " + g->config.exefs;
+        exefs_desc += ui::text(Message::Version) + g->exefs_info.summary;
+        if (!g->exefs_info.build_id.empty()) exefs_desc += ui::text(Message::BuildID) + g->exefs_info.build_id.substr(0, 16);
+        exefs_desc += ui::text(Message::Now) + g->config.exefs;
     }
     if (rows::action(lt(LtExeFS), exefs.c_str(), exefs_desc.c_str(), true)) browse_open(1);
 
     const std::string romfs = g->config.romfs.empty() ? lt(LtChoose) : fit_path(g->config.romfs, lt(LtRomFSFolder));
-    std::string romfs_desc = "The RomFS folder of your own copy of the game.";
+    std::string romfs_desc = ui::text(Message::TheRomFSFolderOfYourOwnCopyOfTheGame);
     if (!g->config.romfs.empty()) {
-        romfs_desc += "\n\nVersion: " + g->romfs_info.summary + "\nNow: " + g->config.romfs;
+        romfs_desc += ui::text(Message::Version) + g->romfs_info.summary + ui::text(Message::Now) + g->config.romfs;
     }
     if (rows::action(lt(LtRomFSFolder), romfs.c_str(), romfs_desc.c_str(), true)) browse_open(2);
 
@@ -948,14 +987,14 @@ void page_files() {
     std::string ver_desc = g->pair_info.detail;
     const bool has_inputs = !g->config.exefs.empty() || !g->config.romfs.empty();
     if (!has_inputs && g->status.ready == Ready::Yes) {
-        ver_val = g->status.installed_version.empty() ? "Ready" : g->status.installed_version + " (Ready)";
-        ver_desc = "The selected output folder already contains all compiled game files" +
+        ver_val = g->status.installed_version.empty() ? ui::text(Message::ReadyLabel) : g->status.installed_version + ui::text(Message::Ready);
+        ver_desc = ui::text(Message::OutputCompiledFilesPresent) +
                    (g->status.installed_version.empty() ? std::string() : " (" + g->status.installed_version + ")") +
-                   ". No recompilation is needed - you can play immediately.";
+                   ui::text(Message::NoRecompilationIsNeededYouCanPlayImmediately);
     } else if (g->status.ready == Ready::Yes) {
-        ver_desc += "\n\nOutput folder status: Ready" +
+        ver_desc += ui::text(Message::OutputFolderStatusReady) +
                     (g->status.installed_version.empty() ? std::string() : " (" + g->status.installed_version + ")") +
-                    " - no recompilation needed unless you rebuild from new files.";
+                    ui::text(Message::RebuildOnlyForNewFilesNote);
     }
     rows::action(lt(LtGameVersion), ver_val.c_str(), ver_desc.c_str(), true,
                  g->pair_info.state == PairState::Compatible || (!has_inputs && g->status.ready == Ready::Yes));
@@ -964,15 +1003,13 @@ void page_files() {
     // Both RomFS rows share a translated label, so give the storage mode its own ID scope.
     ImGui::PushID("romfs-storage-mode");
     rows::choice(lt(LtRomFSFolder), &g->config.romfs_copy, modes, 2, 1,
-                 "Copy it: SuperWonders keeps its own copy (about 3.6 GB), so it keeps working if you move or delete "
-                 "yours. Use it in place: no copy, but SuperWonders needs your RomFS folder where it is.");
+                 ui::text(Message::RomfsCopyModeHelp));
     ImGui::PopID();
 
     rows::section(lt(LtSetUp));
     const bool ready = g->status.ready == Ready::Yes;
     if (ready && rows::action(lt(LtPlay), lt(LtStart),
-                              "Everything required is already present in the selected output folder. Start the game "
-                              "without recompiling.",
+                              ui::text(Message::OutputReadyHelp),
                               true, true))
         g->play = true;
     const bool pair_ok = g->pair_info.state == PairState::Compatible;
@@ -980,19 +1017,19 @@ void page_files() {
     if (!pair_ok) {
         why = g->pair_info.detail;
         if (ready)
-            why += "\n\nYour selected output folder is already ready to play without recompiling.";
+            why += ui::text(Message::SelectedOutputReadyNote);
     } else {
-        why = "Builds the game code and translates shaders for Wonder " + g->exefs_info.version +
-              " into the selected output folder. Steps that are already done are skipped.";
+        why = ui::text(Message::SetupBuildHelpPrefix) + g->exefs_info.version +
+              ui::text(Message::SetupBuildHelpSuffix);
     }
     if (!pair_ok) rows::disable_next();
     if (rows::action(ready ? lt(LtSetUpAgain) : lt(LtSetUpGameFiles), "", why.c_str(), true, pair_ok && !ready))
         start_setup();
     if (rows::action(lt(LtOpenDataFolder), "",
-                     ("Open the active output folder in your file manager:\n" + cur_out).c_str(), true))
+                     (ui::text(Message::OpenTheActiveOutputFolderInYourFileManager) + cur_out).c_str(), true))
         plat::open_folder(cur_out);
     if (rows::action(lt(LtOpenScreenshotsFolder), "",
-                     ("Open the folder where F2 PNG screenshots are saved:\n" + cur_out + "/screenshots").c_str(), true)) {
+                     (ui::text(Message::OpenTheFolderWhereF2PNGScreenshotsAreSaved) + cur_out + "/screenshots").c_str(), true)) {
         const std::string shots = cur_out + "/screenshots";
         plat::make_dirs(shots);
         plat::open_folder(shots);
@@ -1023,7 +1060,7 @@ void profile_dialog(bool open) {
         copy_from = edited;
         copy_to = db.users.size() > 1 ? (edited == 0 ? 1 : 0) : 0;
         read_fields();
-        message = db.valid ? "" : "Profile file is invalid or unreadable; it will not be overwritten.";
+        message = db.valid ? "" : ui::text(Message::ProfileFileInvalid);
         ImGui::OpenPopup("##profiles_modal");
     }
     ImGui::SetNextWindowPos({io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f}, ImGuiCond_Appearing, {0.5f, 0.5f});
@@ -1059,7 +1096,7 @@ void profile_dialog(bool open) {
         {0.27f, 0.53f, 0.90f, 1}, {0.94f, 0.47f, 0.37f, 1}, {0.35f, 0.71f, 0.55f, 1},
         {0.65f, 0.44f, 0.81f, 1}, {0.91f, 0.68f, 0.27f, 1}, {0.25f, 0.71f, 0.75f, 1},
     };
-    const char* builtin_names[6] = {"Blue diamond", "Coral circle", "Green cross", "Purple diamond", "Gold circle", "Teal cross"};
+    const char* builtin_names[6] = {ui::text(Message::BlueDiamond), ui::text(Message::CoralCircle), ui::text(Message::GreenCross), ui::text(Message::PurpleDiamond), ui::text(Message::GoldCircle), ui::text(Message::TealCross)};
 
     static std::unordered_map<std::string, uint64_t> icon_cache;
     auto draw_avatar = [&](ImDrawList* dl, ImVec2 center, float radius, const std::string& icon_str) {
@@ -1106,12 +1143,12 @@ void profile_dialog(bool open) {
     ImGui::PushFont(ui::title());
     ImGui::SetWindowFontScale(0.66f);
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(th.text));
-    ImGui::TextUnformatted("Profiles");
+    ImGui::TextUnformatted(ui::text(Message::Profiles));
     ImGui::PopStyleColor();
     ImGui::SetWindowFontScale(1.0f);
     ImGui::PopFont();
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(th.text_dim));
-    ImGui::TextUnformatted("Choose the profile used when the game starts, or customize its name and icon.");
+    ImGui::TextUnformatted(ui::text(Message::ProfileSelectionHelp));
     ImGui::PopStyleColor();
     ImGui::Dummy({0, 6 * k});
 
@@ -1132,7 +1169,7 @@ void profile_dialog(bool open) {
     ImGui::BeginGroup();
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(th.accent2));
     ImGui::SetWindowFontScale(0.88f);
-    ImGui::Text("LOCAL PROFILES (%zu/8)", db.users.size());
+    ImGui::Text(ui::text(Message::ProfileCountFormat), db.users.size());
     ImGui::SetWindowFontScale(1.0f);
     ImGui::PopStyleColor();
     ImGui::Dummy({0, 8 * k});
@@ -1164,7 +1201,7 @@ void profile_dialog(bool open) {
         draw_avatar(list_dl, {p0.x + 24 * k, p0.y + row_h * 0.5f}, 14 * k, db.users[i].icon);
         list_dl->AddText({p0.x + 48 * k, p0.y + (row_h - ImGui::GetFontSize()) * 0.5f}, th.text, db.users[i].name.c_str());
         if (is_active) {
-            const char* tag = "ACTIVE";
+            const char* tag = ui::text(Message::ActiveProfile);
             const ImVec2 ts = ImGui::CalcTextSize(tag);
             const float bw = ts.x + 16 * k;
             const float bh = 24 * k;
@@ -1180,30 +1217,30 @@ void profile_dialog(bool open) {
     ImGui::Dummy({0, 8 * k});
 
     auto valid = [&] {
-        if (!name[0]) { message = "Enter a name."; return false; }
+        if (!name[0]) { message = ui::text(Message::EnterAName); return false; }
         return true;
     };
     auto set_icon = [&](profiles::User& user) {
         if (!icon[0] || std::strncmp(icon, "builtin:", 8) == 0) { user.icon = icon; return true; }
         const auto bytes = profiles::import_icon(u8(icon));
-        if (bytes.empty()) { message = "Could not read image (choose a JPEG or PNG)."; return false; }
+        if (bytes.empty()) { message = ui::text(Message::CouldNotReadImageChooseAJPEGOrPNG); return false; }
         char id[33];
         std::snprintf(id, sizeof id, "%016llx%016llx", (unsigned long long)user.hi, (unsigned long long)user.lo);
         const fs::path dir = root / "user" / "icons";
         std::error_code ec; fs::create_directories(dir, ec);
-        if (ec) { message = "Could not create icon directory."; return false; }
+        if (ec) { message = ui::text(Message::CouldNotCreateIconDirectory); return false; }
         const fs::path dest = dir / (std::string(id) + ".jpg");
         const fs::path tmp = dir / (std::string(id) + ".tmp");
         { std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
           if (!f || !f.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size())) || !f.flush()) {
-              message = "Could not write profile icon."; return false;
+              message = ui::text(Message::CouldNotWriteProfileIcon); return false;
           } }
 #if defined(_WIN32)
         // MoveFileEx replaces the icon atomically without deleting the previous copy first.
-        if (!MoveFileExW(tmp.c_str(), dest.c_str(), MOVEFILE_REPLACE_EXISTING)) { message = "Could not save profile icon."; return false; }
+        if (!MoveFileExW(tmp.c_str(), dest.c_str(), MOVEFILE_REPLACE_EXISTING)) { message = ui::text(Message::CouldNotSaveProfileIcon); return false; }
 #else
         fs::rename(tmp, dest, ec);
-        if (ec) { message = "Could not save profile icon."; return false; }
+        if (ec) { message = ui::text(Message::CouldNotSaveProfileIcon); return false; }
 #endif
         user.icon = str(dest);
         return true;
@@ -1214,26 +1251,26 @@ void profile_dialog(bool open) {
     ImGui::PushStyleColor(ImGuiCol_Button, ImGui::ColorConvertU32ToFloat4(th.panel));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::ColorConvertU32ToFloat4(ui::mix(th.panel, th.accent, 0.25f)));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImGui::ColorConvertU32ToFloat4(th.panel));
-    if (ImGui::Button("+ Add profile", {left_w, 42 * k}) && valid()) {
+    if (ImGui::Button(ui::text(Message::AddProfile), {left_w, 42 * k}) && valid()) {
         auto next = db;
         auto user = profiles::make_user(next, name);
         if (!set_icon(user)) { ImGui::PopStyleColor(3); ImGui::EndGroup(); end_profiles_modal(); return; }
         next.users.push_back(std::move(user));
         if (profiles::save(root, next)) {
-            db = std::move(next); edited = int(db.users.size()) - 1; read_fields(); message = "Profile created; select it to play.";
-        } else message = "Could not save profiles.";
+            db = std::move(next); edited = int(db.users.size()) - 1; read_fields(); message = ui::text(Message::ProfileCreatedSelectItToPlay);
+        } else message = ui::text(Message::CouldNotSaveProfiles);
     }
     if (at_limit) ImGui::EndDisabled();
     static std::vector<profiles::EmulatorSave> detected_saves;
     static bool open_import_modal = false;
     const float half_w = (left_w - 8 * k) * 0.5f;
     if (db.users.size() < 2) ImGui::BeginDisabled();
-    if (ImGui::Button("Copy saves...", {half_w, 42 * k})) { message.clear(); ImGui::OpenPopup("##copy_saves_modal"); }
+    if (ImGui::Button(ui::text(Message::CopySavesButton), {half_w, 42 * k})) { message.clear(); ImGui::OpenPopup("##copy_saves_modal"); }
     if (db.users.size() < 2) ImGui::EndDisabled();
     ImGui::SameLine(0, 8 * k);
-    if (ImGui::Button("Import save...", {half_w, 42 * k})) {
+    if (ImGui::Button(ui::text(Message::ImportSave), {half_w, 42 * k})) {
         message.clear();
-        detected_saves = profiles::detect_emulator_saves();
+        detected_saves = profiles::detect_emulator_saves(overlay::menu_language());
         log("profiles: Import save clicked, detected %zu emulator save(s)", detected_saves.size());
         open_import_modal = true;
     }
@@ -1246,7 +1283,7 @@ void profile_dialog(bool open) {
     ImGui::BeginGroup();
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(th.accent2));
     ImGui::SetWindowFontScale(0.88f);
-    ImGui::TextUnformatted("PROFILE DETAILS");
+    ImGui::TextUnformatted(ui::text(Message::PROFILEDETAILS));
     ImGui::SetWindowFontScale(1.0f);
     ImGui::PopStyleColor();
     ImGui::Dummy({0, 8 * k});
@@ -1267,7 +1304,7 @@ void profile_dialog(bool open) {
         ImGui::SameLine(0, 16 * k);
         ImGui::BeginGroup();
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(th.text_dim));
-        ImGui::TextUnformatted("Name");
+        ImGui::TextUnformatted(ui::text(Message::Name));
         ImGui::PopStyleColor();
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
         ImGui::PushStyleColor(ImGuiCol_FrameBg, ImGui::ColorConvertU32ToFloat4(th.card));
@@ -1278,7 +1315,7 @@ void profile_dialog(bool open) {
 
     ImGui::Dummy({0, 10 * k});
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(th.text_dim));
-    const char* icon_label = "None";
+    const char* icon_label = ui::text(Message::None);
     std::string icon_short;
     if (icon[0]) {
         if (std::strncmp(icon, "builtin:", 8) == 0) {
@@ -1289,24 +1326,24 @@ void profile_dialog(bool open) {
             icon_label = icon_short.empty() ? icon : icon_short.c_str();
         }
     }
-    ImGui::Text("Custom image: %s", icon_label);
+    ImGui::Text(ui::text(Message::CustomImage), icon_label);
     ImGui::PopStyleColor();
 
     ImGui::PushStyleColor(ImGuiCol_Button, ImGui::ColorConvertU32ToFloat4(th.card));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::ColorConvertU32ToFloat4(ui::mix(th.card, th.accent, 0.25f)));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImGui::ColorConvertU32ToFloat4(th.card));
-    if (ImGui::Button("Choose image...", {210 * k, 40 * k}))
+    if (ImGui::Button(ui::text(Message::ChooseImage), {210 * k, 40 * k}))
         plat::pick_image([](std::string path) {
             std::lock_guard lk(image_lock);
             picked_image = std::move(path);
         });
     ImGui::SameLine(0, 12 * k);
-    if (ImGui::Button("No icon", {130 * k, 40 * k})) icon[0] = 0;
+    if (ImGui::Button(ui::text(Message::NoIcon), {130 * k, 40 * k})) icon[0] = 0;
     ImGui::PopStyleColor(3);
 
     ImGui::Dummy({0, 10 * k});
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(th.text_dim));
-    ImGui::TextUnformatted("Original icons");
+    ImGui::TextUnformatted(ui::text(Message::OriginalIcons));
     ImGui::PopStyleColor();
 
     const float swatch_gap = 10 * k;
@@ -1330,7 +1367,7 @@ void profile_dialog(bool open) {
     ImGui::Dummy({0, 8 * k});
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(th.text_off));
     ImGui::SetWindowFontScale(0.88f);
-    ImGui::TextWrapped("Images are cropped to a square and converted to 256x256 JPEG.");
+    ImGui::TextWrapped("%s", ui::text(Message::ProfileImageHelp));
     ImGui::SetWindowFontScale(1.0f);
     ImGui::PopStyleColor();
 
@@ -1352,26 +1389,26 @@ void profile_dialog(bool open) {
     ImGui::PushStyleColor(ImGuiCol_Button, ImGui::ColorConvertU32ToFloat4(th.accent));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::ColorConvertU32ToFloat4(th.accent2));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImGui::ColorConvertU32ToFloat4(th.accent));
-    if (ImGui::Button("Use this profile", {0, 44 * k})) {
+    if (ImGui::Button(ui::text(Message::UseThisProfile), {0, 44 * k})) {
         auto next = db;
         next.selected = size_t(edited);
-        if (profiles::save(root, next)) db = std::move(next), message = "Selected for the next launch.";
-        else message = "Could not save profiles.";
+        if (profiles::save(root, next)) db = std::move(next), message = ui::text(Message::SelectedForTheNextLaunch);
+        else message = ui::text(Message::CouldNotSaveProfiles);
     }
     ImGui::PopStyleColor(3);
     ImGui::SameLine(0, 12 * k);
     ImGui::PushStyleColor(ImGuiCol_Button, ImGui::ColorConvertU32ToFloat4(th.panel));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::ColorConvertU32ToFloat4(ui::mix(th.panel, th.accent, 0.25f)));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImGui::ColorConvertU32ToFloat4(th.panel));
-    if (ImGui::Button("Save changes", {0, 44 * k}) && valid()) {
+    if (ImGui::Button(ui::text(Message::SaveChanges), {0, 44 * k}) && valid()) {
         auto next = db;
         next.users[edited].name = name;
         if (!set_icon(next.users[edited])) { ImGui::PopStyleColor(3); ImGui::PopStyleVar(); end_profiles_modal(); return; }
-        if (profiles::save(root, next)) db = std::move(next), message = "Profile saved.";
-        else message = "Could not save profiles.";
+        if (profiles::save(root, next)) db = std::move(next), message = ui::text(Message::ProfileSaved);
+        else message = ui::text(Message::CouldNotSaveProfiles);
     }
     ImGui::SameLine(0, 12 * k);
-    if (ImGui::Button("Close", {0, 44 * k})) ImGui::CloseCurrentPopup();
+    if (ImGui::Button(ui::text(Message::Close), {0, 44 * k})) ImGui::CloseCurrentPopup();
     ImGui::PopStyleColor(3);
     ImGui::PopStyleVar();
 
@@ -1384,7 +1421,7 @@ void profile_dialog(bool open) {
         ImGui::PushFont(ui::title());
         ImGui::SetWindowFontScale(0.60f);
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(th.text));
-        ImGui::TextUnformatted("Copy saves");
+        ImGui::TextUnformatted(ui::text(Message::CopySaves));
         ImGui::PopStyleColor();
         ImGui::SetWindowFontScale(1.0f);
         ImGui::PopFont();
@@ -1399,23 +1436,23 @@ void profile_dialog(bool open) {
                 ImGui::EndCombo();
             }
         };
-        choose("From", copy_from);
-        choose("To", copy_to);
+        choose(ui::text(Message::From), copy_from);
+        choose(ui::text(Message::ToLabel), copy_to);
         ImGui::Dummy({0, 4 * k});
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(th.text_dim));
-        ImGui::TextWrapped("Close any running game before copying. The destination's existing save will be backed up.");
+        ImGui::TextWrapped("%s", ui::text(Message::SaveCopyHelp));
         ImGui::PopStyleColor();
         ImGui::Dummy({0, 10 * k});
         if (copy_from == copy_to) ImGui::BeginDisabled();
         ImGui::PushStyleColor(ImGuiCol_Button, ImGui::ColorConvertU32ToFloat4(th.accent));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::ColorConvertU32ToFloat4(th.accent2));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImGui::ColorConvertU32ToFloat4(th.accent));
-        if (ImGui::Button("Confirm copy", {0, 40 * k})) {
+        if (ImGui::Button(ui::text(Message::ConfirmCopy), {0, 40 * k})) {
             fs::path backup;
             std::string error;
-            if (profiles::copy_save(root, db.users[copy_from], db.users[copy_to], backup, error)) {
-                message = "Save copied from " + db.users[copy_from].name + " to " + db.users[copy_to].name + ".";
-                if (!backup.empty()) message += " Backup: " + str(backup);
+            if (profiles::copy_save(root, db.users[copy_from], db.users[copy_to], backup, error, overlay::menu_language())) {
+                message = ui::text(Message::SaveCopiedFrom) + db.users[copy_from].name + ui::text(Message::To) + db.users[copy_to].name + ".";
+                if (!backup.empty()) message += ui::text(Message::Backup) + str(backup);
                 ImGui::CloseCurrentPopup();
             } else message = error;
         }
@@ -1425,7 +1462,7 @@ void profile_dialog(bool open) {
         ImGui::PushStyleColor(ImGuiCol_Button, ImGui::ColorConvertU32ToFloat4(th.panel));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::ColorConvertU32ToFloat4(ui::mix(th.panel, th.accent, 0.25f)));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImGui::ColorConvertU32ToFloat4(th.panel));
-        if (ImGui::Button("Cancel", {0, 40 * k})) ImGui::CloseCurrentPopup();
+        if (ImGui::Button(ui::text(Message::Cancel), {0, 40 * k})) ImGui::CloseCurrentPopup();
         ImGui::PopStyleColor(3);
         ImGui::EndPopup();
     }
@@ -1456,12 +1493,12 @@ void profile_dialog(bool open) {
         ImGui::PushFont(ui::title());
         ImGui::SetWindowFontScale(0.60f);
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(th.text));
-        ImGui::TextUnformatted("Import save from emulator");
+        ImGui::TextUnformatted(ui::text(Message::ImportSaveFromEmulator));
         ImGui::PopStyleColor();
         ImGui::SetWindowFontScale(1.0f);
         ImGui::PopFont();
         ImGui::Dummy({0, 6 * k});
-        if (ImGui::BeginCombo("To profile", db.users[import_to].name.c_str())) {
+        if (ImGui::BeginCombo(ui::text(Message::ToProfile), db.users[import_to].name.c_str())) {
             for (int i = 0; i < int(db.users.size()); ++i) {
                 ImGui::PushID(i);
                 if (ImGui::Selectable(db.users[i].name.c_str(), i == import_to)) import_to = i;
@@ -1472,13 +1509,13 @@ void profile_dialog(bool open) {
         ImGui::Dummy({0, 6 * k});
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(th.accent2));
         ImGui::SetWindowFontScale(0.88f);
-        ImGui::TextUnformatted("DETECTED EMULATOR SAVES");
+        ImGui::TextUnformatted(ui::text(Message::DETECTEDEMULATORSAVES));
         ImGui::SetWindowFontScale(1.0f);
         ImGui::PopStyleColor();
         ImGui::Dummy({0, 2 * k});
         if (detected_saves.empty()) {
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(th.text_dim));
-            ImGui::TextWrapped("No Eden or Ryubing Wonder saves found automatically.");
+            ImGui::TextWrapped("%s", ui::text(Message::NoEdenOrRyubingWonderSavesFoundAutomatically));
             ImGui::PopStyleColor();
         } else {
             for (int i = 0; i < int(detected_saves.size()); ++i) {
@@ -1497,14 +1534,14 @@ void profile_dialog(bool open) {
         }
         ImGui::Dummy({0, 6 * k});
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(th.text_dim));
-        ImGui::TextWrapped("Folder: %s", import_folder.empty() ? "(none selected)" : import_folder.c_str());
+        ImGui::TextWrapped(ui::text(Message::Folder), import_folder.empty() ? ui::text(Message::NoneSelected) : import_folder.c_str());
         ImGui::PopStyleColor();
         ImGui::Dummy({0, 4 * k});
         ImGui::PushStyleColor(ImGuiCol_Button, ImGui::ColorConvertU32ToFloat4(th.card));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::ColorConvertU32ToFloat4(ui::mix(th.card, th.accent, 0.25f)));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImGui::ColorConvertU32ToFloat4(th.card));
-        if (ImGui::Button("Choose save folder...", {0, 38 * k})) {
-            plat::pick_folder("Select emulator save folder (containing *.sav)", import_folder, [](std::string p) {
+        if (ImGui::Button(ui::text(Message::ChooseSaveFolder), {0, 38 * k})) {
+            plat::pick_folder(ui::text(Message::SelectEmulatorSaveFolderContainingSav), import_folder, [](std::string p) {
                 std::lock_guard lk(import_lock);
                 picked_import_folder = std::move(p);
             });
@@ -1512,7 +1549,7 @@ void profile_dialog(bool open) {
         ImGui::PopStyleColor(3);
         ImGui::Dummy({0, 4 * k});
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(th.text_dim));
-        ImGui::TextWrapped("Close any running game before importing. Any existing save in the destination profile will be backed up.");
+        ImGui::TextWrapped("%s", ui::text(Message::SaveImportHelp));
         ImGui::PopStyleColor();
         ImGui::Dummy({0, 10 * k});
         const bool can_import = !import_folder.empty();
@@ -1520,12 +1557,12 @@ void profile_dialog(bool open) {
         ImGui::PushStyleColor(ImGuiCol_Button, ImGui::ColorConvertU32ToFloat4(th.accent));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::ColorConvertU32ToFloat4(th.accent2));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImGui::ColorConvertU32ToFloat4(th.accent));
-        if (ImGui::Button("Confirm import", {0, 40 * k})) {
+        if (ImGui::Button(ui::text(Message::ConfirmImport), {0, 40 * k})) {
             fs::path backup;
             std::string error;
-            if (profiles::import_save(root, u8(import_folder), db.users[import_to], backup, error)) {
-                message = "Save imported into " + db.users[import_to].name + ".";
-                if (!backup.empty()) message += " Backup: " + str(backup);
+            if (profiles::import_save(root, u8(import_folder), db.users[import_to], backup, error, overlay::menu_language())) {
+                message = ui::text(Message::SaveImportedInto) + db.users[import_to].name + ".";
+                if (!backup.empty()) message += ui::text(Message::Backup) + str(backup);
                 ImGui::CloseCurrentPopup();
             } else message = error;
         }
@@ -1535,7 +1572,7 @@ void profile_dialog(bool open) {
         ImGui::PushStyleColor(ImGuiCol_Button, ImGui::ColorConvertU32ToFloat4(th.panel));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::ColorConvertU32ToFloat4(ui::mix(th.panel, th.accent, 0.25f)));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImGui::ColorConvertU32ToFloat4(th.panel));
-        if (ImGui::Button("Cancel", {0, 40 * k})) ImGui::CloseCurrentPopup();
+        if (ImGui::Button(ui::text(Message::Cancel), {0, 40 * k})) ImGui::CloseCurrentPopup();
         ImGui::PopStyleColor(3);
         ImGui::EndPopup();
     }
@@ -1545,7 +1582,7 @@ void profile_dialog(bool open) {
 void page_settings() {
     rows::begin("##settings", ImGui::GetContentRegionAvail().y);
     rows::section(lt(LtSettings));
-    const bool open_profiles = rows::action("Profiles", "", "Create and select local profiles and set their names or JPEG icons.", true);
+    const bool open_profiles = rows::action(ui::text(Message::Profiles), "", ui::text(Message::ProfilesSettingsHelp), true);
     static constexpr const char* kAspectText[13][3] = {
         {"Aspect ratio", "Takes effect the next time the game starts.", "16:9 (original)"},
         {"Formato schermo", "Si applica al prossimo avvio del gioco.", "16:9 (originale)"},
@@ -1566,8 +1603,7 @@ void page_settings() {
     int aspect = overlay::aspect_ratio();
     if (rows::choice(kAspectText[lang][0], &aspect, aspect_names, 4, 0, kAspectText[lang][1]))
         overlay::set_aspect_ratio(aspect);
-    if (rows::action(lt(LtOpenSettings), "", "Display, graphics, audio, controls and the overlay: the same settings as "
-                                          "the in-game menu (F1, or Minus + Plus held). Saved in pc-settings.ini.",
+    if (rows::action(lt(LtOpenSettings), "", ui::text(Message::OpenSettingsHelp),
                      true, true))
         overlay::toggle();
     rows::end();
@@ -1578,28 +1614,26 @@ void page_mods() {
     rows::begin("##mods", ImGui::GetContentRegionAvail().y);
     rows::section(lt(LtMods));
     if (g->mods.empty())
-        rows::action("No mods yet", "", "Put each mod in a folder of its own in the mods folder. A mod holds a romfs "
-                                        "folder (romfs/, or contents/<title id>/romfs/ as Switch mods come).",
+        rows::action(ui::text(Message::NoModsYet), "", ui::text(Message::ModFolderHelp),
                      true);
     for (Mod& m : g->mods) {
         bool on = m.on;
         if (rows::toggle(m.name.c_str(), &on, true,
-                         "Its files go over the game's. Mods load in name order; the first with a file wins. "
-                         "Applies the next time the game starts.") &&
+                         ui::text(Message::ModPriorityHelp)) &&
             set_mod(m, on))
             m.on = on;
     }
     rows::section(lt(LtFolder));
-    if (rows::action(lt(LtOpenModsFolder), "", "Add, remove or rename mods there.", true))
+    if (rows::action(lt(LtOpenModsFolder), "", ui::text(Message::AddRemoveOrRenameModsThere), true))
         plat::open_folder(plat::data_root() + "/mods");
-    if (rows::action(lt(LtRefresh), "", "Read the mods folder again.", true)) g->mods = list_mods();
+    if (rows::action(lt(LtRefresh), "", ui::text(Message::ReadTheModsFolderAgain), true)) g->mods = list_mods();
     rows::end();
 }
 
 void page_quit() {
     rows::begin("##quit", ImGui::GetContentRegionAvail().y);
     rows::section(lt(LtQuit));
-    if (rows::action(lt(LtQuitSuperWonders), "", "Close the launcher.", true)) g->quit = true;
+    if (rows::action(lt(LtQuitSuperWonders), "", ui::text(Message::CloseTheLauncher), true)) g->quit = true;
     rows::end();
 }
 
@@ -1851,6 +1885,11 @@ void unsupported_language_warning_dialog(float w, float h, float k) {
 
 void screen(float w, float h) {
     if (!g) return;
+    if (g->info_language != overlay::menu_language()) {
+        g->status = check_status(g->kit, overlay::menu_language());
+        refresh_input_versions();
+        g->browse_inspected.clear();
+    }
     if (g->follow_hold > 0) g->follow_hold--;
     g_k = std::clamp(h / 1080.0f, 0.5f, 3.0f);
     const float k = g_k;
@@ -1878,7 +1917,7 @@ void screen(float w, float h) {
     if (was_running && !g->job.running) {  // a setup finished
         refresh_status();
         const int r = g->job.result;
-        g->note = r == 0 ? "Your game is set up." : g->job.was_cancelled() ? "Setup cancelled." : "Setup failed.";
+        g->note = r == 0 ? ui::text(Message::YourGameIsSetUp) : g->job.was_cancelled() ? ui::text(Message::SetupCancelled) : ui::text(Message::SetupFailed);
         log("launcher: setup %s (exit %d)", r == 0 ? "finished" : "failed", r);
         if (r == 0 && !g->config_mode) g->play = true;  // (a first setup goes straight into the game)
         if (r == 0) g->page = PagePlay, rows::focus_first();
@@ -1920,7 +1959,7 @@ void screen(float w, float h) {
     ImGui::PopFont();
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(th.text_dim));
     ImGui::SetWindowFontScale(0.86f);
-    ImGui::TextUnformatted(g->config_mode ? "Super Mario Bros. Wonder  ·  Configuration" : "Super Mario Bros. Wonder");
+    ImGui::TextUnformatted(g->config_mode ? ui::text(Message::SuperMarioBrosWonderConfiguration) : ui::text(Message::SuperMarioBrosWonder));
     ImGui::SetWindowFontScale(1.0f);
     ImGui::PopStyleColor();
     ImGui::EndGroup();
@@ -1932,7 +1971,7 @@ void screen(float w, float h) {
         const char* st = r == Ready::Yes ? lt(LtFilesReady) : r == Ready::Rebuild ? lt(LtNeedsRebuild) : lt(LtFilesNotSetUp);
         const float pill_h = 38 * k, btn_fs = ImGui::GetFontSize() * 0.84f;
         const ImVec2 sts = ui::body()->CalcTextSizeA(btn_fs, FLT_MAX, 0, st);
-        const ImVec2 tts = ui::body()->CalcTextSizeA(btn_fs, FLT_MAX, 0, th.name);
+        const ImVec2 tts = ui::body()->CalcTextSizeA(btn_fs, FLT_MAX, 0, ui::theme_name(ui::theme_index()));
         const float status_w = 14 * k * 2 + 10 * k + 8 * k + sts.x;
         const float theme_w = 14 * k * 2 + 11 * k + 8 * k + tts.x;
         const float right_y = margin * 0.78f;
@@ -2031,13 +2070,12 @@ void screen(float w, float h) {
             progress_card(dl, p0, {p0.x + pw, p0.y + card_h});
             ImGui::SetCursorPosY(card_h + 30 * k);
             rows::begin("##cancel", ph - card_h - 30 * k);
-            if (rows::action("Cancel", "", "Stop the setup. What it finished is kept, and it carries on from there "
-                                           "next time.", true))
+            if (rows::action(ui::text(Message::Cancel), "", ui::text(Message::CancelSetupHelp), true))
                 g->job.cancel();
             rows::end();
         } else {  // the last setup failed: what it said
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(th.bad));
-            ImGui::TextUnformatted("The setup stopped with an error:");
+            ImGui::TextUnformatted(ui::text(Message::TheSetupStoppedWithAnError));
             ImGui::PopStyleColor();
             std::vector<std::string> tail;
             {
@@ -2049,7 +2087,7 @@ void screen(float w, float h) {
             ImGui::PopTextWrapPos();
             ImGui::Dummy({0, 20 * k});
             rows::begin("##failed", 200 * k);
-            if (rows::action("Back", "", "Check the folders and try again.", true)) g->job.result = -1;
+            if (rows::action(ui::text(Message::Back), "", ui::text(Message::CheckTheFoldersAndTryAgain), true)) g->job.result = -1;
             rows::end();
         }
         ImGui::EndChild();
@@ -2318,7 +2356,7 @@ void run() {
                             plat::exit_process(0);
                         }
                         log("launcher: could not start wonder.exe (Windows error %lu)", GetLastError());
-                        ui::notify("Could not start wonder.exe. Check that it is in the same folder as the launcher.");
+                        ui::notify(ui::text(Message::StartWonderExeFailed));
                         g->play = false;
                         continue;
                     }
@@ -2335,7 +2373,7 @@ void run() {
                         char* argv[] = {arg0, arg1, nullptr};
                         execv(game_s.c_str(), argv);
                         log("launcher: could not start wonder (errno %d)", errno);
-                        ui::notify("Could not start wonder. Check that it is in the same folder as the launcher.");
+                        ui::notify(ui::text(Message::StartWonderFailed));
                         g->play = false;
                         continue;
                     }

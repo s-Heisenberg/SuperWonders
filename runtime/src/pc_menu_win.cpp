@@ -10,9 +10,11 @@
 #include <iterator>
 #include <windowsx.h>
 #include "overlay/overlay.h"
+#include "localization.h"
 #include "svc_am.h"
 
 namespace nx::plat {
+using localization::Message;
 namespace {
 
 constexpr int kWidth = 560;
@@ -114,7 +116,7 @@ constexpr Labels kLabels[13] = {
     {L"Быстрые настройки", L"F1 или Esc — закрыть", L"Видео", L"Звук", L"Управление", L"Оверлей", L"Размер окна / вывода", L"Внутреннее разрешение", L"Полный экран", L"Выйти из полного экрана", L"Поверх окон: да", L"Поверх окон: нет", L"Громкость игры", L"Без звука", L"Включить звук", L"Язык игры", L"Перезапустите игру, чтобы применить язык.", L"Раскладка кнопок", L"A: снизу     B: справа", L"A: справа     B: снизу", L"Разрешение применится после перезапуска.", L"Ограничение FPS", L"Система", L"Порог очистки памяти", L"Профиль низкой VRAM", L"Перезапустите игру для применения профиля текстур."},
     {L"Hızlı Ayarlar", L"F1 veya Esc ile kapat", L"Video", L"Ses", L"Kontroller", L"Performans katmanı", L"Pencere / çıktı boyutu", L"Dahili çözünürlük", L"Tam ekranı aç", L"Tam ekrandan çık", L"Her zaman üstte: açık", L"Her zaman üstte: kapalı", L"Oyun sesi", L"Sesi kapat", L"Sesi aç", L"Oyun dili", L"Dili uygulamak için oyunu yeniden başlatın.", L"Düğme düzeni", L"A: altta     B: sağda", L"A: sağda     B: altta", L"Dahili çözünürlük yeniden başlatınca uygulanır.", L"Kare hızı sınırı", L"Sistem", L"Bellek temizleme eşiği", L"Düşük VRAM profili", L"Doku profilini uygulamak için yeniden başlatın."},
     {L"Snelle instellingen", L"F1 of Esc om te sluiten", L"Beeld", L"Audio", L"Besturing", L"Overlay", L"Venster- / uitvoergrootte", L"Interne resolutie", L"Volledig scherm aan", L"Volledig scherm uit", L"Altijd op voorgrond: aan", L"Altijd op voorgrond: uit", L"Spelvolume", L"Geluid dempen", L"Geluid aan", L"Speltaal", L"Start het spel opnieuw om de taal toe te passen.", L"Knopindeling", L"A: onder     B: rechts", L"A: rechts     B: onder", L"Interne resolutie wordt toegepast na opnieuw starten.", L"FPS-limiet", L"Systeem", L"Geheugenopruimdrempel", L"Laag-VRAM-profiel", L"Start opnieuw om het textuurprofiel toe te passen."},
-    {L"快速设置", L"按 F1 或 Esc 关闭", L"视频", L"音频", L"控制", L"性能叠加层", L"窗口 / 输出大小", L"内部解析度", L"开启全屏", L"退出全屏", L"窗口置顶：开", L"窗口置顶：关", L"游戏音量", L"静音", L"取消静音", L"游戏语言", L"重新启动游戏以应用语言。", L"按键布局", L"A：下方     B：右侧", L"A：右侧     B：下方", L"重新启动游戏后应用内部解析度。", L"帧率上限", L"系统", L"内存清理阈值", L"低显存配置", L"重新启动游戏以应用纹理配置。"},
+    {L"快速设置", L"按 F1 或 Esc 关闭", L"视频", L"音频", L"控制", L"性能叠加层", L"窗口 / 输出大小", L"内部分辨率", L"开启全屏", L"退出全屏", L"窗口置顶：开", L"窗口置顶：关", L"游戏音量", L"静音", L"取消静音", L"游戏语言", L"重新启动游戏以应用语言。", L"按键布局", L"A：下方     B：右侧", L"A：右侧     B：下方", L"重新启动游戏后应用内部解析度。", L"帧率上限", L"系统", L"内存清理阈值", L"低显存配置", L"重新启动游戏以应用纹理配置。"},
     {L"快速設定", L"按 F1 或 Esc 關閉", L"影片", L"音訊", L"控制", L"效能覆蓋層", L"視窗 / 輸出大小", L"內部解析度", L"開啟全螢幕", L"結束全螢幕", L"視窗置頂：開", L"視窗置頂：關", L"遊戲音量", L"靜音", L"取消靜音", L"遊戲語言", L"重新啟動遊戲以套用語言。", L"按鍵配置", L"A：下方     B：右側", L"A：右側     B：下方", L"重新啟動遊戲後套用內部解析度。", L"影格率上限", L"系統", L"記憶體清理閾值", L"低顯示記憶體設定", L"重新啟動遊戲以套用材質設定。"},
 };
 
@@ -170,6 +172,7 @@ constexpr const wchar_t* kPhysicalNames[kPcControlCount] = {
     L"D-pad Right", L"D-pad Down",
 };
 
+
 enum class Section { Video, Audio, Controls, Overlay, System };
 enum class CaptureDevice { None, Keyboard, Controller };
 
@@ -188,11 +191,18 @@ CaptureDevice g_capture_device = CaptureDevice::None;
 int g_capture_action = -1;
 constexpr UINT kCaptureControllerMessage = WM_APP + 41;
 
+const wchar_t* game_language_name(int index) {
+    return localization::text(g_state.language, kGameLanguageNames[index]);
+}
+
 const Labels& labels() { return kLabels[std::clamp(g_state.language, 0, 12)]; }
 
 void notify(bool persist) {
     if (g_apply) g_apply(g_state, persist);
-    if (g_menu) InvalidateRect(g_menu, nullptr, FALSE);
+    if (g_menu) {
+        SetWindowTextW(g_menu, localization::wide_text(g_state.language, Message::QuickSettings));
+        InvalidateRect(g_menu, nullptr, FALSE);
+    }
 }
 
 void set_volume_from_x(int x) {
@@ -305,7 +315,7 @@ void paint_audio(HDC dc) {
 
     rounded(dc, RECT{44, 340, 516, 384}, RGB(35, 43, 61), RGB(68, 81, 105));
     paint_text(dc, text.game_language, RECT{58, 340, 285, 384}, RGB(230, 235, 245), 14);
-    paint_text(dc, kGameLanguageNames[std::clamp(g_state.game_language, 0, int(std::size(kGameLanguageNames)) - 1)],
+    paint_text(dc, game_language_name(std::clamp(g_state.game_language, 0, int(std::size(kGameLanguageNames)) - 1)),
                RECT{298, 340, 478, 384},
                RGB(238, 243, 252), 14, DT_RIGHT | DT_VCENTER);
     paint_text(dc, g_game_language_dropdown ? L"▴" : L"▾", RECT{480, 340, 502, 384},
@@ -327,18 +337,19 @@ void paint_controls(HDC dc) {
     for (size_t i = 0; i < kPcControlCount; ++i) {
         const int top = 200 + int(i) * 22;
         if (i & 1) fill(dc, RECT{38, top, 522, top + 21}, RGB(27, 34, 49));
-        paint_text(dc, kControlActions[i], RECT{46, top, 148, top + 21}, RGB(218, 227, 241), 13);
+        paint_text(dc, localization::text(language, kControlActions[i], "controls.action"), RECT{46, top, 148, top + 21}, RGB(218, 227, 241), 13);
 
         const bool capture_key = g_capture_device == CaptureDevice::Keyboard && g_capture_action == int(i);
         rounded(dc, RECT{155, top + 1, 327, top + 20}, capture_key ? RGB(70, 55, 35) : RGB(35, 43, 61),
                 capture_key ? RGB(255, 190, 105) : RGB(68, 81, 105), 5);
-        wchar_t key_name[64] = L"Unbound";
+        wchar_t key_name[64] = {};
+        wcscpy_s(key_name, localization::wide_text(g_state.language, Message::Unbound));
         if (capture_key) {
-            wcscpy_s(key_name, L"Press a key... (Esc cancels)");
+            wcscpy_s(key_name, localization::wide_text(g_state.language, Message::PressAKeyEscCancels));
         } else if (g_state.keyboard_bindings[i] > 0) {
             const UINT scan = MapVirtualKeyW(UINT(g_state.keyboard_bindings[i]), MAPVK_VK_TO_VSC);
             if (!GetKeyNameTextW(LONG(scan << 16), key_name, int(std::size(key_name))))
-                std::swprintf(key_name, std::size(key_name), L"Key %d", g_state.keyboard_bindings[i]);
+                std::swprintf(key_name, std::size(key_name), localization::wide_text(g_state.language, Message::Key), g_state.keyboard_bindings[i]);
         }
         paint_text(dc, key_name, RECT{159, top + 1, 323, top + 20}, RGB(235, 241, 251), 12, DT_CENTER);
 
@@ -348,8 +359,8 @@ void paint_controls(HDC dc) {
         const int binding = (g_state.controller_custom_mask & (1u << i))
                                 ? g_state.controller_bindings[i]
                                 : pc_default_controller_binding(i, g_state.controller_preset);
-        const wchar_t* pad_name = capture_pad ? L"Press a button..." :
-                                  binding >= 0 && binding < int(kPcControlCount) ? kPhysicalNames[binding] : L"Unbound";
+        const wchar_t* pad_name = capture_pad ? localization::wide_text(g_state.language, Message::PressAButton) :
+                                  binding >= 0 && binding < int(kPcControlCount) ? localization::text(language, kPhysicalNames[binding], "controls.physical") : localization::wide_text(g_state.language, Message::Unbound);
         paint_text(dc, pad_name, RECT{335, top + 1, 511, top + 20}, RGB(235, 241, 251), 12, DT_CENTER);
     }
 }
@@ -409,18 +420,18 @@ void paint_system(HDC dc) {
     std::swprintf(value, 48, L"%d GB", g_state.memory_limit_gb);
     paint_arrow(dc, 183, value);
     wchar_t guidance[180];
-    if (known) std::swprintf(guidance, 180, L"Detected system RAM: %d GB. Suggested starting limit: %d GB (leaves about 4 GB for Windows and other apps).",
+    if (known) std::swprintf(guidance, 180, localization::wide_text(g_state.language, Message::DetectedRamHelpFormat),
                             installed_gb, recommended);
-    else wcscpy_s(guidance, L"System RAM could not be detected. Leave several GB for Windows and other apps.");
+    else wcscpy_s(guidance, localization::wide_text(g_state.language, Message::UnknownRamHelp));
     paint_paragraph(dc, guidance, RECT{48, 232, 510, 302}, RGB(170, 187, 210), 14);
-    paint_paragraph(dc, L"When usage passes this threshold, Wonder asks Vulkan to release its unused reusable-image cache and keeps running. This is not a hard cap and cannot free textures the game is actively using. It is not a direct GPU VRAM limit.",
+    paint_paragraph(dc, localization::wide_text(g_state.language, Message::MemoryLimitHelp),
                     RECT{48, 306, 510, 382}, RGB(145, 162, 187), 13);
     rounded(dc, RECT{44, 397, 516, 443}, g_state.low_vram_profile ? RGB(43, 70, 105) : RGB(35, 43, 61),
             g_state.low_vram_profile ? RGB(102, 174, 255) : RGB(68, 81, 105));
     paint_text(dc, text.low_vram, RECT{58, 397, 394, 443}, RGB(230, 235, 245), 15);
     paint_text(dc, kToggleLabels[std::clamp(g_state.language, 0, 12)][g_state.low_vram_profile ? 1 : 0],
                RECT{400, 397, 502, 443}, RGB(145, 207, 255), 14, DT_RIGHT);
-    paint_paragraph(dc, L"When ASTC is not supported by the GPU, store decoded ASTC textures as BC3 instead of RGBA8. This can greatly reduce texture memory; image quality may be slightly lower. Restart required.",
+    paint_paragraph(dc, localization::wide_text(g_state.language, Message::LowVramHelp),
                     RECT{48, 455, 510, 520}, RGB(145, 162, 187), 13);
     paint_text(dc, text.restart_low_vram, RECT{35, 535, 525, 560}, RGB(210, 185, 135), 12, DT_CENTER);
 }
@@ -484,7 +495,7 @@ void paint(HWND h) {
             const int top = 386 + row * kGameLanguageItemHeight;
             rounded(dc, RECT{left, top, right, top + kGameLanguageItemHeight},
                     i == g_state.game_language ? RGB(52, 84, 126) : RGB(35, 43, 61), RGB(92, 108, 136), 6);
-            paint_text(dc, kGameLanguageNames[i], RECT{left + 6, top, right - 6, top + kGameLanguageItemHeight},
+            paint_text(dc, game_language_name(i), RECT{left + 6, top, right - 6, top + kGameLanguageItemHeight},
                        RGB(238, 243, 252), 13, DT_CENTER | DT_VCENTER);
         }
     }
@@ -742,7 +753,7 @@ void pc_menu_init(HWND owner, const PcMenuState& state, PcMenuApply apply) {
     wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32649));  // IDC_HAND
     wc.lpszClassName = L"WonderRecompQuickSettings";
     RegisterClassW(&wc);
-    g_menu = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW, wc.lpszClassName, L"Quick Settings", WS_POPUP,
+    g_menu = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW, wc.lpszClassName, localization::wide_text(g_state.language, Message::QuickSettings), WS_POPUP,
                              0, 0, kWidth, kHeight, owner, nullptr, wc.hInstance, nullptr);
     if (g_menu) SetLayeredWindowAttributes(g_menu, 0, 242, LWA_ALPHA);
 }
@@ -768,7 +779,10 @@ bool pc_menu_open() { return g_open.load(); }
 void pc_menu_sync(const PcMenuState& state) {
     g_state = state;
     g_controller_preset.store(std::clamp(state.controller_preset, 0, 1), std::memory_order_relaxed);
-    if (g_menu) InvalidateRect(g_menu, nullptr, FALSE);
+    if (g_menu) {
+        SetWindowTextW(g_menu, localization::wide_text(g_state.language, Message::QuickSettings));
+        InvalidateRect(g_menu, nullptr, FALSE);
+    }
 }
 
 void pc_menu_capture_controller_button(int physical_button) {

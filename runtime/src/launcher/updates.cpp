@@ -42,6 +42,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -64,11 +65,13 @@
 #endif
 #include "overlay/option_rows.h"
 #include "overlay/overlay_ui.h"
+#include "overlay/overlay.h"
 #include "platform.h"
 
 namespace fs = std::filesystem;
 
 namespace nx::launcher {
+using localization::Message;
 
 namespace {
 
@@ -347,6 +350,7 @@ std::string tar_program() { return "tar"; }
 
 // ---- the state the page shows ----
 enum class St { Off, Managed, Idle, Checking, Current, Available, Applying, Restarting, Failed };
+enum class UpdateStep { None, Downloading, Checking, Unpacking, CheckingFiles, Installing };
 struct State {
     std::mutex lock;
     St st = St::Idle;
@@ -354,7 +358,7 @@ struct State {
     std::string managed;
     UcRelease rel{};
     std::atomic<float> progress{0};
-    std::string step;
+    std::atomic<UpdateStep> step{UpdateStep::None};  // translated only on the presenting thread
     std::thread worker;
     bool auto_check = true;  // launcher.ini update_check
 };
@@ -463,7 +467,7 @@ bool apply_now() {
         if (!allowed_url(rel.zip_url)) return fail("the release's file isn't on GitHub: " + std::string(rel.zip_url));
         std::error_code ec;
         fs::create_directories(work(), ec);
-        g.step = "Downloading", g.progress = 0;
+        g.step = UpdateStep::Downloading, g.progress = 0;
         set(St::Applying, std::string("downloading ") + rel.zip_name);
         static volatile float progress;
         progress = 0;
@@ -488,12 +492,12 @@ bool apply_now() {
     const fs::path archive = work() / rel.zip_name;
 
     // 1. download, check the checksum (and the signature, when there is a release key)
-    g.step = "Downloading", g.progress = 0;
+    g.step = UpdateStep::Downloading, g.progress = 0;
     set(St::Applying, std::string("downloading ") + rel.zip_name);
     if (!allowed_url(rel.zip_url)) return fail("the release's file isn't on GitHub: " + std::string(rel.zip_url));
     std::string why;
     if (!http_get(rel.zip_url, nullptr, &archive, &g.progress, rel.zip_size, why)) return fail("download: " + why);
-    g.step = "Checking", g.progress = 1;
+    g.step = UpdateStep::Checking, g.progress = 1;
     char hex[65];
     if (!sha256_hex(archive, hex) || std::strcmp(hex, rel.digest) != 0)
         return fail("the download doesn't match its checksum: nothing was changed");
@@ -511,7 +515,7 @@ bool apply_now() {
     }
 
     // 2. unpack, and check every file against the release's own list
-    g.step = "Unpacking";
+    g.step = UpdateStep::Unpacking;
     if (run_wait({tar_program(), "-xf", str(archive), "-C", str(work() / "staging")}) != 0)
         return fail("couldn't unpack " + std::string(rel.zip_name));
     const fs::path staged = work() / "staging" / "SuperWonders";
@@ -520,7 +524,7 @@ bool apply_now() {
     char err[256] = "";
     if (!read_text(staged / kManifest, text) || !uc_manifest_parse(text.c_str(), &next, err, sizeof err))
         return fail("the release's file list is missing or wrong: " + std::string(err));
-    g.step = "Checking files";
+    g.step = UpdateStep::CheckingFiles;
     for (int i = 0; i < next.count; i++) {
         const UcFile& f = next.files[i];
         const fs::path p = staged / u8(f.path);
@@ -534,7 +538,7 @@ bool apply_now() {
     const bool have_prev = read_text(prog() / kManifest, text) && uc_manifest_parse(text.c_str(), &prev, err, sizeof err);
 
     // 3. the swap, journalled: old files to backup/, new ones into place (files in use are renamed, which Windows allows)
-    g.step = "Installing", g.progress = 0;
+    g.step = UpdateStep::Installing, g.progress = 0;
     std::ofstream journal(journal_path(), std::ios::trunc);
     std::vector<std::string> done;
     auto note = [&](char kind, const std::string& rel_path) {
@@ -628,6 +632,23 @@ void start(bool apply) {
     g.worker = std::thread(worker, apply);
 }
 
+const char* update_step_name(UpdateStep step) {
+    switch (step) {
+        case UpdateStep::Downloading: return ui::text(Message::Downloading);
+        case UpdateStep::Checking: return ui::text(Message::Checking);
+        case UpdateStep::Unpacking: return ui::text(Message::Unpacking);
+        case UpdateStep::CheckingFiles: return ui::text(Message::CheckingFiles);
+        case UpdateStep::Installing: return ui::text(Message::Installing);
+        default: return "";
+    }
+}
+
+// Worker messages remain unchanged for logging. Only known UI phrases are localized;
+// filenames, URLs and detailed system errors are copied verbatim.
+std::string update_message(const std::string& original) {
+    return localization::message(overlay::menu_language(), original, "update");
+}
+
 }  // namespace
 
 void updates_init(bool config_mode) {
@@ -659,35 +680,31 @@ void page_updates(float k) {
         std::lock_guard lk(g.lock);
         st = g.st, msg = g.message, managed = g.managed, rel = g.rel;
     }
+    msg = update_message(msg);
     rows::begin("##updates", ImGui::GetContentRegionAvail().y);
-    rows::section("SuperWonders Update");
-    rows::action("This version", current_version().c_str(), "The version of SuperWonders you have.", true);
+    rows::section(ui::text(Message::SuperWondersUpdate));
+    rows::action(ui::text(Message::ThisVersion), current_version().c_str(), ui::text(Message::TheVersionOfSuperWondersYouHave), true);
     switch (st) {
         case St::Off:
             rows::disable_next();
-            rows::action("Updates", "Not set up", "This build has no release repository set (update.ini next to the "
-                                                  "program), so it doesn't check for updates.",
+            rows::action(ui::text(Message::Updates), ui::text(Message::NotSetUp), ui::text(Message::UpdatesNotConfiguredHelp),
                          true);
             break;
         case St::Managed: {
-            const std::string d = managed + " installed this copy of SuperWonders and keeps it up to date, so "
-                                            "SuperWonders Update stays out of its way: two updaters on one folder "
-                                            "would fight over its files.";
+            const std::string d = managed + ui::text(Message::ManagedUpdateHelp);
             rows::disable_next();
-            rows::action("Updates", managed.c_str(), d.c_str(), true);
+            rows::action(ui::text(Message::Updates), managed.c_str(), d.c_str(), true);
             break;
         }
         case St::Checking:
             rows::disable_next();
-            rows::action("Checking...", "", "Asking GitHub for the newest release.", true);
+            rows::action(ui::text(Message::CheckingUpdates), "", ui::text(Message::AskingGitHubForTheNewestRelease), true);
             break;
         case St::Available: {
-            const std::string v = std::string("Version ") + rel.version, size = std::to_string(rel.zip_size >> 20) + " MB";
-            const std::string d = "Downloads " + std::string(rel.zip_name) + " (" + size + "), checks it, installs it "
-                                  "over this copy and restarts. Your saves, settings, mods and the game set up from your "
-                                  "files stay as they are; the game code is built again only if the new version needs it.";
-            if (rows::action("Update now", v.c_str(), d.c_str(), true, true)) start(true);
-            if (rel.page_url[0] && rows::action("What's new", "", "The release's notes, in your browser.", true))
+            const std::string v = std::string(ui::text(Message::VersionPrefix)) + rel.version, size = std::to_string(rel.zip_size >> 20) + " MB";
+            const std::string d = ui::text(Message::Downloads) + std::string(rel.zip_name) + " (" + size + ui::text(Message::UpdateInstallHelpSuffix);
+            if (rows::action(ui::text(Message::UpdateNow), v.c_str(), d.c_str(), true, true)) start(true);
+            if (rel.page_url[0] && rows::action(ui::text(Message::WhatSNew), "", ui::text(Message::TheReleaseSNotesInYourBrowser), true))
                 plat::open_folder(rel.page_url);
             break;
         }
@@ -696,19 +713,22 @@ void page_updates(float k) {
             rows::end();
             ImDrawList* dl = ImGui::GetWindowDrawList();
             const ImVec2 p = ImGui::GetCursorScreenPos(), avail = ImGui::GetContentRegionAvail();
-            ImGui::TextUnformatted(st == St::Restarting ? "Restarting..." : g.step.c_str());
+            ImGui::TextUnformatted(st == St::Restarting ? ui::text(Message::Restarting) : update_step_name(g.step.load(std::memory_order_relaxed)));
             const ImVec2 a(p.x, p.y + 50 * k), b(p.x + avail.x * 0.54f, p.y + 74 * k);
             ui::progress_bar(dl, a, b, g.progress);
             return;
         }
         default:
-            if (rows::action("Check for updates", "", (msg.empty() ? std::string("Ask GitHub for the newest release.")
-                                                                   : "Last check: " + msg + ".").c_str(),
+            if (rows::action(ui::text(Message::CheckForUpdates), "", (msg.empty() ? std::string(ui::text(Message::AskGitHubForTheNewestRelease))
+                                                                   : ui::text(Message::LastCheck) + msg + ".").c_str(),
                              true))
                 start(false);
             break;
     }
-    if (st == St::Failed || st == St::Current) rows::page_note(msg.c_str());
+    if (st == St::Failed || st == St::Current) {
+        const std::string note = (st == St::Failed ? std::string(ui::text(Message::UpdateFailurePrefix)) : std::string{}) + msg;
+        rows::page_note(note.c_str());
+    }
     rows::end();
 }
 

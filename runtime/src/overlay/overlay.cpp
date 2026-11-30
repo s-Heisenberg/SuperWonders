@@ -25,6 +25,7 @@ static inline std::filesystem::path nx_u8path(std::string_view s) { return std::
 #include "nextendo_client.h"
 
 namespace nx::overlay {
+using localization::Message;
 
 namespace {
 
@@ -177,9 +178,9 @@ void draw_metrics(float height) {
         };
         if (ImGui::BeginTable("##m", 2, ImGuiTableFlags_SizingFixedFit)) {
             if (st.metric_fps) line("FPS", rate(fps), "%.0f", fps, "");
-            if (st.metric_fps && fps > 0) line("Frame", plain, "%.1f", 1000.0 / fps, "ms");
-            if (st.metric_one_percent_low) line("1% low", rate(low), "%.0f", low, "FPS");
-            if (st.metric_game_speed) line("Speed", speed >= 97 ? plain : ImGui::ColorConvertU32ToFloat4(th.warn), "%.0f", speed, "%");
+            if (st.metric_fps && fps > 0) line(ui::text(Message::Frame), plain, "%.1f", 1000.0 / fps, "ms");
+            if (st.metric_one_percent_low) line(ui::text(Message::OnePercentLow), rate(low), "%.0f", low, "FPS");
+            if (st.metric_game_speed) line(ui::text(Message::Speed), speed >= 97 ? plain : ImGui::ColorConvertU32ToFloat4(th.warn), "%.0f", speed, "%");
             ImGui::EndTable();
         }
         if (st.metric_frametime_graph && count > 1) {  // the frame times, 0-50 ms, with lines at 16.7 and 33.3 ms

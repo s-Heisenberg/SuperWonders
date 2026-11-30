@@ -14,6 +14,7 @@
 #include "overlay/overlay_ui.h"
 
 namespace nx::overlay {
+using localization::Message;
 
 namespace {
 
@@ -81,11 +82,11 @@ void draw_progress(float height) {
 
     ImFont* tf = ui::title();
     ImFont* bf = ui::body();
-    const char* title = g_kind == 0 ? "Compiling shaders" : "Preparing pipelines";
+    const char* title = g_kind == 0 ? ui::text(Message::CompilingShaders) : ui::text(Message::PreparingPipelines);
     const char* const notes[] = {
-        g_kind == 0 ? "Translating Switch shaders into Vulkan pipelines for your GPU to prevent in-game stutter."
-                    : "Warming up graphics pipelines for your current GPU, driver, and video settings.",
-        "Cached on disk so future launches start faster; the game starts automatically when done."};
+        g_kind == 0 ? ui::text(Message::ShaderTranslationHelp)
+                    : ui::text(Message::PipelineWarmupHelp),
+        ui::text(Message::ShaderCacheHelp)};
     const float tfs = 52 * k, sfs = 26 * k, line_h = bf->CalcTextSizeA(sfs, FLT_MAX, 0, "A").y;
     const ImVec2 ts = tf->CalcTextSizeA(tfs, FLT_MAX, 0, title);
     float pw = std::min(ds.x * 0.6f, 900 * k);
@@ -106,9 +107,9 @@ void draw_progress(float height) {
     const double elapsed = since(g_started_ns);
     if (visible && done > 0 && total > done && elapsed > 3.0 && double(done) / double(total) > 0.02) {
         const double left = elapsed * double(total - done) / double(done);
-        if (left >= 90) std::snprintf(line, sizeof line, "%llu / %llu   %d%%   about %d min left", (unsigned long long)done,
+        if (left >= 90) std::snprintf(line, sizeof line, ui::text(Message::AboutMinLeft), (unsigned long long)done,
                                       (unsigned long long)total, pct, int(left / 60 + 0.5));
-        else std::snprintf(line, sizeof line, "%llu / %llu   %d%%   less than %d s left", (unsigned long long)done,
+        else std::snprintf(line, sizeof line, ui::text(Message::LessThanSLeft), (unsigned long long)done,
                            (unsigned long long)total, pct, std::max(10, int(std::ceil(left / 10) * 10)));
     } else {
         std::snprintf(line, sizeof line, "%llu / %llu   %d%%", (unsigned long long)done, (unsigned long long)total, pct);

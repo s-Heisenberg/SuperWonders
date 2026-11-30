@@ -52,10 +52,12 @@ struct OutputInfo {
     std::string missing_reason;
 };
 
-ExefsInfo inspect_exefs(const std::filesystem::path& dir);
-RomfsInfo inspect_romfs(const std::filesystem::path& dir);
-PairInfo evaluate_pair(const ExefsInfo& ex, const RomfsInfo& rom);
+// An explicit locale keeps these helpers independent of the UI and worker-thread settings.
+// Existing callers retain English unless they request a localized description.
+ExefsInfo inspect_exefs(const std::filesystem::path& dir, int language = 0);
+RomfsInfo inspect_romfs(const std::filesystem::path& dir, int language = 0);
+PairInfo evaluate_pair(const ExefsInfo& ex, const RomfsInfo& rom, int language = 0);
 OutputInfo inspect_output_dir(const std::filesystem::path& dir, const std::string& gamelib_filename,
-                              const std::string& fallback_gamelib_path = {});
+                              const std::string& fallback_gamelib_path = {}, int language = 0);
 
 }  // namespace nx::launcher

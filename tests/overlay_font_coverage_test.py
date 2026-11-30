@@ -9,6 +9,8 @@ root = Path(__file__).resolve().parents[1]
 overlay = root / "runtime/src/overlay"
 launcher = root / "runtime/src/launcher"
 sources = list(overlay.rglob("*.cpp")) + list(launcher.rglob("*.cpp"))
+localization = root / "runtime/src/localization"
+sources += list(localization.glob("*.inc"))
 
 
 def translated(text):

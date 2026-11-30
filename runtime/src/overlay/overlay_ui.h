@@ -5,10 +5,16 @@
 #pragma once
 
 #include <cstdint>
+#include <string_view>
 
 #include "imgui.h"
+#include "localization.h"
 
 namespace nx::overlay::ui {
+
+// Presenting thread only; other threads should pass an explicit locale to localization::text.
+const char* text(localization::Message message);
+const char* text(const char* original, std::string_view context = {});
 
 // ---- palette: SuperWonders' own colours, bright like Wonder's menus (not Savage Wind's green and gold) ----
 struct Theme {

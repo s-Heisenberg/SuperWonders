@@ -1,5 +1,6 @@
 // Game version and compatibility detection for Super Mario Bros. Wonder ExeFS, RomFS, and output folders.
 #include "launcher/game_version.h"
+#include "localization.h"
 
 #include <algorithm>
 #include <array>
@@ -13,6 +14,7 @@
 namespace fs = std::filesystem;
 
 namespace nx::launcher {
+using localization::Message;
 namespace {
 
 constexpr uint64_t kWonderProgramId = 0x010015100B514000ull;
@@ -126,26 +128,26 @@ fs::path path_u8(const std::string& s) {
 
 }  // namespace
 
-ExefsInfo inspect_exefs(const fs::path& dir) {
+ExefsInfo inspect_exefs(const fs::path& dir, int language) {
     ExefsInfo info;
     if (dir.empty()) {
-        info.summary = "Not selected";
+        info.summary = localization::text(language, Message::NotSelected);
         return info;
     }
     info.present = true;
     if (!is_dir(dir)) {
-        info.summary = "Folder not found";
+        info.summary = localization::text(language, Message::FolderNotFound);
         return info;
     }
     const fs::path main_path = dir / "main";
     const fs::path sdk_path = dir / "sdk";
     if (!is_file(main_path) || !is_file(sdk_path)) {
-        info.summary = "Missing main or sdk";
+        info.summary = localization::text(language, Message::MissingMainOrSdk);
         return info;
     }
     std::array<uint8_t, 0x60> main_hdr{}, sdk_hdr{};
     if (!read_nso_header(main_path, main_hdr) || !read_nso_header(sdk_path, sdk_hdr)) {
-        info.summary = "Invalid NSO header (expected NSO0)";
+        info.summary = localization::text(language, Message::InvalidNSOHeaderExpectedNSO0);
         return info;
     }
     info.valid_nso = true;
@@ -156,7 +158,7 @@ ExefsInfo inspect_exefs(const fs::path& dir) {
         info.program_id = hex_u64_upper(pid);
         if (pid != kWonderProgramId) {
             info.wrong_game = true;
-            info.summary = "Wrong game (Title ID " + info.program_id + ", expected 010015100B514000)";
+            info.summary = localization::text(language, Message::WrongGameTitleID) + info.program_id + localization::text(language, Message::Expected010015100B514000);
             return info;
         }
     }
@@ -171,25 +173,25 @@ ExefsInfo inspect_exefs(const fs::path& dir) {
             info.expected_romfs_product = b.expected_romfs_product;
             info.compatible = b.compatible;
             info.summary = b.compatible
-                               ? (info.version + " (Compatible)")
-                               : (info.version + " (Not compatible - supported: 1.0.0, 1.2.1)");
+                               ? (info.version + localization::text(language, Message::Compatible))
+                               : (info.version + localization::text(language, Message::NotCompatibleSupported100121));
             return info;
         }
     }
 
-    info.summary = "Unknown version (Build ID " + info.build_id.substr(0, 16) + " - supported: 1.0.0, 1.2.1)";
+    info.summary = localization::text(language, Message::UnknownVersionBuildID) + info.build_id.substr(0, 16) + localization::text(language, Message::Supported100121);
     return info;
 }
 
-RomfsInfo inspect_romfs(const fs::path& dir) {
+RomfsInfo inspect_romfs(const fs::path& dir, int language) {
     RomfsInfo info;
     if (dir.empty()) {
-        info.summary = "Not selected";
+        info.summary = localization::text(language, Message::NotSelected);
         return info;
     }
     info.present = true;
     if (!is_dir(dir)) {
-        info.summary = "Folder not found";
+        info.summary = localization::text(language, Message::FolderNotFound);
         return info;
     }
     const fs::path shader_dir = dir / "Shader";
@@ -205,7 +207,7 @@ RomfsInfo inspect_romfs(const fs::path& dir) {
         }
     }
     if (!has_shader_zs) {
-        info.summary = "Not a Wonder RomFS (no Shader/*.zs)";
+        info.summary = localization::text(language, Message::NotAWonderRomFSNoShaderZs);
         return info;
     }
 
@@ -219,7 +221,7 @@ RomfsInfo inspect_romfs(const fs::path& dir) {
         }
     }
     if (best_product < 0) {
-        info.summary = "Missing ResourceSizeTable.Product.*.rsizetable.zs";
+        info.summary = localization::text(language, Message::MissingResourceSizeTableProductRsizetableZs);
         return info;
     }
 
@@ -236,72 +238,72 @@ RomfsInfo inspect_romfs(const fs::path& dir) {
     } else {
         info.compatible = false;
         info.version_label = "Product." + std::to_string(best_product);
-        info.summary = info.version_label + " (Not compatible)";
+        info.summary = info.version_label + localization::text(language, Message::NotCompatible);
     }
     return info;
 }
 
-PairInfo evaluate_pair(const ExefsInfo& ex, const RomfsInfo& rom) {
+PairInfo evaluate_pair(const ExefsInfo& ex, const RomfsInfo& rom, int language) {
     PairInfo out;
     if (!ex.present || !rom.present) {
         out.state = PairState::Incomplete;
         if (!ex.present && !rom.present) {
-            out.badge = "Not selected";
-            out.detail = "Pick your ExeFS and RomFS folders to check game version and compatibility (1.0.0 or 1.2.1).";
+            out.badge = localization::text(language, Message::NotSelected);
+            out.detail = localization::text(language, Message::PickGameFilesCompatibilityHelp);
         } else if (ex.present) {
-            out.badge = ex.valid_nso ? ((ex.version.empty() ? "ExeFS" : ex.version) + " - pick RomFS")
+            out.badge = ex.valid_nso ? ((ex.version.empty() ? "ExeFS" : ex.version) + localization::text(language, Message::PickRomFS))
                                      : ("ExeFS: " + ex.summary);
-            out.detail = "ExeFS: " + ex.summary + "\nRomFS: Not selected";
+            out.detail = "ExeFS: " + ex.summary + localization::text(language, Message::RomFSNotSelected);
         } else {
-            out.badge = rom.valid ? (rom.version_label + " - pick ExeFS") : ("RomFS: " + rom.summary);
-            out.detail = "ExeFS: Not selected\nRomFS: " + rom.summary;
+            out.badge = rom.valid ? (rom.version_label + localization::text(language, Message::PickExeFS)) : ("RomFS: " + rom.summary);
+            out.detail = localization::text(language, Message::ExeFSNotSelectedRomFS) + rom.summary;
         }
         return out;
     }
     if (ex.wrong_game) {
         out.state = PairState::WrongGame;
-        out.badge = "Wrong game";
+        out.badge = localization::text(language, Message::WrongGame);
         out.detail = ex.summary;
         return out;
     }
     if (!ex.valid_nso || !rom.valid) {
         out.state = PairState::Invalid;
-        out.badge = "Invalid files";
+        out.badge = localization::text(language, Message::InvalidFiles);
         out.detail = "ExeFS: " + ex.summary + "\nRomFS: " + rom.summary;
         return out;
     }
     if (!ex.compatible) {
         out.state = PairState::Unsupported;
-        out.badge = (ex.version.empty() ? std::string("Unknown") : ex.version) + " (Not compatible)";
+        out.badge = (ex.version.empty() ? std::string(localization::text(language, Message::Unknown)) : ex.version) + localization::text(language, Message::NotCompatible);
         out.detail = ex.summary;
         return out;
     }
     if (!rom.compatible) {
         out.state = PairState::Unsupported;
-        out.badge = rom.version_label + " (Not compatible)";
+        out.badge = rom.version_label + localization::text(language, Message::NotCompatible);
         out.detail = rom.summary;
         return out;
     }
     if (ex.expected_romfs_product != rom.product) {
         out.state = PairState::Mismatch;
-        out.badge = ex.version + " + " + rom.version_label + " (Mismatch)";
-        out.detail = "Game version mismatch: ExeFS is " + ex.version + " (expects RomFS Product." +
-                     std::to_string(ex.expected_romfs_product) + "), while RomFS is " + rom.version_label +
+        out.badge = ex.version + " + " + rom.version_label + localization::text(language, Message::Mismatch);
+        out.detail = localization::text(language, Message::GameVersionMismatchExeFSIs) + ex.version + localization::text(language, Message::ExpectsRomFSProduct) +
+                     std::to_string(ex.expected_romfs_product) + localization::text(language, Message::WhileRomFSIs) + rom.version_label +
                      " (Product." + std::to_string(rom.product) + ").";
         return out;
     }
     out.state = PairState::Compatible;
-    out.badge = ex.version + " (Compatible)";
-    out.detail = "Detected Super Mario Bros. Wonder " + ex.version +
-                 " (Build ID " + ex.build_id.substr(0, 16) + "). Compatible and ready to set up.";
+    out.badge = ex.version + localization::text(language, Message::Compatible);
+    out.detail = localization::text(language, Message::DetectedSuperMarioBrosWonder) + ex.version +
+                 localization::text(language, Message::BuildIdParenthesis) + ex.build_id.substr(0, 16) + localization::text(language, Message::CompatibleAndReadyToSetUp);
     return out;
 }
 
 OutputInfo inspect_output_dir(const fs::path& dir, const std::string& gamelib_filename,
-                              const std::string& fallback_gamelib_path) {
+                              const std::string& fallback_gamelib_path, int language) {
     OutputInfo out;
     if (dir.empty() || !is_dir(dir)) {
-        out.missing_reason = "The game files aren't set up yet.";
+        out.missing_reason = localization::text(language, Message::TheGameFilesArenTSetUpYet);
         return out;
     }
 
@@ -325,10 +327,10 @@ OutputInfo inspect_output_dir(const fs::path& dir, const std::string& gamelib_fi
         if (r.valid) out.installed_version = r.version_label;
     }
 
-    if (!out.has_gamelib) out.missing_reason = "The game code isn't built yet.";
-    else if (!out.has_analysis) out.missing_reason = "The game's executable isn't read yet.";
-    else if (!out.has_shaders) out.missing_reason = "The shaders aren't translated yet.";
-    else if (!out.has_romfs) out.missing_reason = "The game's files aren't set up yet.";
+    if (!out.has_gamelib) out.missing_reason = localization::text(language, Message::TheGameCodeIsnTBuiltYet);
+    else if (!out.has_analysis) out.missing_reason = localization::text(language, Message::TheGameSExecutableIsnTReadYet);
+    else if (!out.has_shaders) out.missing_reason = localization::text(language, Message::TheShadersArenTTranslatedYet);
+    else if (!out.has_romfs) out.missing_reason = localization::text(language, Message::TheGameSFilesArenTSetUpYet);
     else out.ready = true;
     return out;
 }

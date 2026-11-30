@@ -19,3 +19,12 @@ Sources:
 - Noto Sans: <https://github.com/google/fonts/tree/main/ofl/notosans>
 - Noto Sans Arabic: <https://github.com/google/fonts/tree/main/ofl/notosansarabic>
 
+
+The Simplified Chinese completion keeps all previously included SC codepoints and
+adds the glyphs needed by the completed UI. The SC subset uses FontTools 4.69.1 at
+weight 600; the variable font source has SHA-256
+`a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da`.
+To refresh it, union the existing subset's Unicode cmap with the new Simplified
+Chinese text, subset the source, then instantiate `wght=600`. Also add new characters
+to the glyph-range builder in [overlay_ui.cpp](../../../runtime/src/overlay/overlay_ui.cpp).
+Keep the accompanying [OFL-SC.txt](./OFL-SC.txt).

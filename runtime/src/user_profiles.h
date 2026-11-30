@@ -24,12 +24,12 @@ User make_user(const Database& db, const std::string& name);
 std::filesystem::path save_path(const std::filesystem::path& root, const User& user);
 // Copies through a staging directory and preserves any old destination as a sibling backup.
 bool copy_save(const std::filesystem::path& root, const User& source, const User& destination,
-               std::filesystem::path& backup, std::string& error);
+               std::filesystem::path& backup, std::string& error, int language = 0);
 struct EmulatorSave {
     std::string label;
     std::filesystem::path path;
 };
-std::vector<EmulatorSave> detect_emulator_saves();
+std::vector<EmulatorSave> detect_emulator_saves(int language = 0);
 bool import_save(const std::filesystem::path& root, const std::filesystem::path& source_dir,
-                 const User& destination, std::filesystem::path& backup, std::string& error);
+                 const User& destination, std::filesystem::path& backup, std::string& error, int language = 0);
 }

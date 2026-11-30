@@ -1,4 +1,5 @@
 #include "user_profiles.h"
+#include "localization.h"
 #include <filesystem>
 #include <string_view>
 static inline std::filesystem::path nx_u8path(std::string_view s) { return std::filesystem::path(std::u8string_view(reinterpret_cast<const char8_t*>(s.data()), s.size())); }
@@ -14,6 +15,7 @@ static inline std::filesystem::path nx_u8path(std::string_view s) { return std::
 #include <system_error>
 
 namespace nx::profiles {
+using localization::Message;
 namespace {
 constexpr uint64_t legacy_hi = 0x4E58485553455231ull;
 std::filesystem::path path(const std::filesystem::path& root) { return root / "user" / "profiles.txt"; }
@@ -126,40 +128,40 @@ std::filesystem::path save_path(const std::filesystem::path& root, const User& u
     return root / "user" / "profiles" / uid / "save";
 }
 static bool copy_save_dir(const std::filesystem::path& from, const std::filesystem::path& to,
-                          std::filesystem::path& backup, std::string& error) {
+                          std::filesystem::path& backup, std::string& error, int language) {
     namespace fs = std::filesystem;
     backup.clear(); error.clear();
     std::error_code ec;
     if (fs::is_symlink(fs::symlink_status(from, ec)) || ec || !fs::is_directory(from, ec) || ec) {
-        error = "The source save directory is not accessible."; return false;
+        error = localization::text(language, Message::TheSourceSaveDirectoryIsNotAccessible); return false;
     }
     // Refuse links and special files so copies cannot escape their directories.
     for (fs::recursive_directory_iterator it(from, ec), end; !ec && it != end; it.increment(ec)) {
         const auto status = it->symlink_status(ec);
         if (ec || (!fs::is_regular_file(status) && !fs::is_directory(status))) {
-            error = "The source save contains an unsupported file or link."; return false;
+            error = localization::text(language, Message::TheSourceSaveContainsAnUnsupportedFileOrLink); return false;
         }
     }
-    if (ec) { error = "Could not read the source save."; return false; }
+    if (ec) { error = localization::text(language, Message::CouldNotReadTheSourceSave); return false; }
     fs::create_directories(to.parent_path(), ec);
-    if (ec) { error = "Could not prepare the destination directory."; return false; }
+    if (ec) { error = localization::text(language, Message::CouldNotPrepareTheDestinationDirectory); return false; }
     const auto status = fs::symlink_status(to, ec);
-    if (ec && ec != std::errc::no_such_file_or_directory) { error = "Could not inspect the destination."; return false; }
+    if (ec && ec != std::errc::no_such_file_or_directory) { error = localization::text(language, Message::CouldNotInspectTheDestination); return false; }
     const bool exists = fs::exists(status);
     if (exists && (!fs::is_directory(status) || fs::is_symlink(status))) {
-        error = "The destination is not a normal save directory."; return false;
+        error = localization::text(language, Message::TheDestinationIsNotANormalSaveDirectory); return false;
     }
     ec.clear();
     fs::path stage;
     for (unsigned i = 0; i < 10000; ++i) {
         stage = to.parent_path() / ("save.copy-staging-" + std::to_string(i));
         if (fs::create_directory(stage, ec)) break;
-        if (ec) { error = "Could not create the staging directory."; return false; }
+        if (ec) { error = localization::text(language, Message::CouldNotCreateTheStagingDirectory); return false; }
         stage.clear();
     }
-    if (stage.empty()) { error = "No staging directory is available."; return false; }
+    if (stage.empty()) { error = localization::text(language, Message::NoStagingDirectoryIsAvailable); return false; }
     fs::copy(from, stage, fs::copy_options::recursive, ec);
-    if (ec) { std::error_code ignored; fs::remove_all(stage, ignored); error = "Could not copy the source save."; return false; }
+    if (ec) { std::error_code ignored; fs::remove_all(stage, ignored); error = localization::text(language, Message::CouldNotCopyTheSourceSave); return false; }
     if (exists) {
         for (unsigned i = 0; i < 10000; ++i) {
             backup = to.parent_path() / ("save.backup-" + std::to_string(i));
@@ -167,36 +169,36 @@ static bool copy_save_dir(const std::filesystem::path& from, const std::filesyst
             if (ec) break;
             backup.clear();
         }
-        if (ec || backup.empty()) { std::error_code ignored; fs::remove_all(stage, ignored); error = "Could not reserve a backup name."; return false; }
+        if (ec || backup.empty()) { std::error_code ignored; fs::remove_all(stage, ignored); error = localization::text(language, Message::CouldNotReserveABackupName); return false; }
         fs::rename(to, backup, ec);
-        if (ec) { std::error_code ignored; fs::remove_all(stage, ignored); backup.clear(); error = "Could not back up the destination save."; return false; }
+        if (ec) { std::error_code ignored; fs::remove_all(stage, ignored); backup.clear(); error = localization::text(language, Message::CouldNotBackUpTheDestinationSave); return false; }
     }
     fs::rename(stage, to, ec);
     if (ec) {
         std::error_code ignored;
         if (exists) {
             fs::rename(backup, to, ignored);
-            if (ignored) { error = "Copy failed; the original save remains at " + backup.string(); return false; }
+            if (ignored) { error = localization::text(language, Message::CopyFailedTheOriginalSaveRemainsAt) + backup.string(); return false; }
             backup.clear();
         }
         fs::remove_all(stage, ignored);
-        error = "Could not install the copied save."; return false;
+        error = localization::text(language, Message::CouldNotInstallTheCopiedSave); return false;
     }
     return true;
 }
 
 bool copy_save(const std::filesystem::path& root, const User& source, const User& destination,
-               std::filesystem::path& backup, std::string& error) {
+               std::filesystem::path& backup, std::string& error, int language) {
     if (source.lo == destination.lo && source.hi == destination.hi) {
         backup.clear();
-        error = "Choose two different profiles.";
+        error = localization::text(language, Message::ChooseTwoDifferentProfiles);
         return false;
     }
-    return copy_save_dir(save_path(root, source), save_path(root, destination), backup, error);
+    return copy_save_dir(save_path(root, source), save_path(root, destination), backup, error, language);
 }
 
 bool import_save(const std::filesystem::path& root, const std::filesystem::path& source_dir,
-                 const User& destination, std::filesystem::path& backup, std::string& error) {
+                 const User& destination, std::filesystem::path& backup, std::string& error, int language) {
     namespace fs = std::filesystem;
     backup.clear(); error.clear();
     auto has_sav = [](const fs::path& dir) {
@@ -211,14 +213,14 @@ bool import_save(const std::filesystem::path& root, const std::filesystem::path&
     if (!has_sav(from)) {
         if (has_sav(source_dir / "0")) from = source_dir / "0";
         else {
-            error = "Selected folder does not contain Wonder save files (*.sav).";
+            error = localization::text(language, Message::SaveFolderEmpty);
             return false;
         }
     }
-    return copy_save_dir(from, save_path(root, destination), backup, error);
+    return copy_save_dir(from, save_path(root, destination), backup, error, language);
 }
 
-std::vector<EmulatorSave> detect_emulator_saves() {
+std::vector<EmulatorSave> detect_emulator_saves(int language) {
     namespace fs = std::filesystem;
     std::vector<EmulatorSave> out;
     std::error_code ec;
@@ -300,7 +302,7 @@ std::vector<EmulatorSave> detect_emulator_saves() {
                 std::string id = slot_parent.path().filename().string();
                 size_t nz = id.find_first_not_of('0');
                 if (nz != std::string::npos) id = id.substr(nz);
-                add_unique("Ryubing (save " + id + ")", candidate);
+                add_unique(localization::text(language, Message::RyubingSave) + id + ")", candidate);
             }
         }
     }

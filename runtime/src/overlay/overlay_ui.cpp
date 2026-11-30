@@ -2,6 +2,8 @@
 // the colours are SuperWonders' own and the font is Nunito (SIL OFL 1.1, third_party/fonts/Nunito).
 #include "overlay/overlay_ui.h"
 #include "overlay/overlay_internal.h"
+#include "overlay/overlay.h"
+#include "localization.h"
 
 #include <algorithm>
 #include <atomic>
@@ -19,6 +21,7 @@
 #include "platform.h"
 
 namespace nx::overlay::ui {
+using localization::Message;
 
 namespace {
 
@@ -105,6 +108,9 @@ const char kExtraLocalizedGlyphs[] = "ؤ〜ノ之例具在宽寬広果標比环�
 const char kSpeedrunLocalizedGlyphs[] = "ÇßàáäçèéñóöùúüğİışАБВГЗКМНОПРСТЦабвгдежзийклмнопрстуфхцчшыьэюяёأؤئابةتجحخدذرسشصضطظعغفقكلمنهوىي、。いがきくさしすただてでとにのはまるれをアイオクゲコゴサシスズセタットドニピブプマムメモュョリルン・ー上下両中以位停入內关内准出分动効動单卡右同启啟單器在大央始字实実實小屏左已幕式戏或戲択择擇数整數方时显時暂暫有标格標模止游準無特用画白的真示禁粉紅綠緑红绿置自色菜螢表計設調請计请调赤超进退选進遊選重金開間關间離青面頁項顏顯项颜風风가간강게고금기내뉴는니다단동되됩둘드또려로록를매머메면모보분비빨상색서선성세션숫스습시실앙어에옵요우위으을의이일임입있자작장절정제조좌중지청초측치켜코크타택탭통퇴표하할합홍화활흰，";
 const char kAllMissingLocalizedGlyphs[] = "ٍおぐぶゾポ丁並些人付住來供修倍写击到助区區去及叫台呼夹夾寫尚工带帳帶并座当录志忽您打把指据捷排搖摇播撮擊料机杆查査档桿检檢死段浏漂瀏焦版由略登移等管経網總绑络网联背补補製覽览許診証詳誌誤證记证诊试话详误貼資账贴跟路踪蹤轉追送透銷錄錯録销错防附階頓飄驗验길날류맵멀무및샷쏠엽온움웃잃존즉추틀틱포호힙";
 
+// Glyphs introduced by the completed Simplified Chinese UI.
+const char kSimplifiedChineseCompletionGlyphs[] = "临义仍仓代仪任份但何你免公六兼冲况列则创删别刷剩剪副务包匹占双发名否命响因均头如子它安容寸导就尺己幅序库延建径待情成户才执扫找拉损描旁旋晃普曜服构柔桌母求没泰活流添源满热然珀珊琥瑚畅盖看着石硬磁祖称突符签紫结继绪续绯编缺而致菱落蓝藏螺裁装触议访译询说读负责败质跳身转载辑运返迟逻避采里钟钥钴铺链问陀际降隐页顺须顿预首驱骤鼠？";
+
 const char* const kScriptFonts[] = {
 #if defined(_WIN32)
     "C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf", "C:/Windows/Fonts/meiryo.ttc",
@@ -133,6 +139,14 @@ std::deque<Notice> g_notices;
 constexpr double kNoticeSeconds = 3.2;
 
 }  // namespace
+
+const char* text(localization::Message message) {
+    return localization::text(menu_language(), message);
+}
+
+const char* text(const char* original, std::string_view context) {
+    return localization::text(menu_language(), original, context);
+}
 
 ImU32 fade(ImU32 c, float a) { return ImGui::GetColorU32(c, std::clamp(a, 0.0f, 1.0f)); }
 
@@ -177,19 +191,23 @@ const Theme& theme() {
 }
 int theme_count() { return int(std::size(kThemes)); }
 int theme_index() { return std::clamp(g_theme_index.load(std::memory_order_relaxed), 0, int(std::size(kThemes)) - 1); }
-const char* theme_name(int index) { return kThemes[std::clamp(index, 0, int(std::size(kThemes)) - 1)].name; }
+const char* theme_name(int index) {
+    const int safe = std::clamp(index, 0, int(std::size(kThemes)) - 1);
+    return text(kThemes[safe].name);
+}
 void set_theme(int index) { g_theme_index.store(std::clamp(index, 0, int(std::size(kThemes)) - 1), std::memory_order_relaxed); }
 void cycle_theme() { set_theme((theme_index() + 1) % theme_count()); }
 
 bool theme_button(float k) {
     const Theme& th = theme();
+    const char* name = theme_name(theme_index());
     ImFont* f = body();
     const float fs = ImGui::GetFontSize() * 0.84f;
     const float h = 38 * k;
     const float dot_r = 5.5f * k;
     const float pad_x = 14 * k;
     const float gap = 8 * k;
-    const ImVec2 ts = f->CalcTextSizeA(fs, FLT_MAX, 0, th.name);
+    const ImVec2 ts = f->CalcTextSizeA(fs, FLT_MAX, 0, name);
     const float w = pad_x * 2 + dot_r * 2 + gap + ts.x;
     const ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));
@@ -204,7 +222,7 @@ bool theme_button(float k) {
     dl->AddRect(p, q, fade(mix(IM_COL32(255, 255, 255, 32), th.accent, t)), r, 0, std::max(1.0f, 1.2f * k));
     dl->AddCircleFilled(ImVec2(p.x + pad_x + dot_r, p.y + h * 0.5f), dot_r, fade(th.accent));
     dl->AddText(f, fs, ImVec2(p.x + pad_x + dot_r * 2 + gap, p.y + (h - ts.y) * 0.5f),
-                fade(mix(th.text_dim, th.text, t)), th.name);
+                fade(mix(th.text_dim, th.text, t)), name);
     if (clicked) {
         cycle_theme();
         return true;
@@ -300,6 +318,7 @@ void load_fonts() {
     glyph_builder.AddText(kExtraLocalizedGlyphs);
     glyph_builder.AddText(kSpeedrunLocalizedGlyphs);
     glyph_builder.AddText(kAllMissingLocalizedGlyphs);
+    glyph_builder.AddText(kSimplifiedChineseCompletionGlyphs);
     // ImGui keeps this pointer in the font config and consumes it later, when the
     // Vulkan backend builds the atlas on its first NewFrame. Keep it alive beyond
     // this function; a local vector here leaves every merged fallback with a
@@ -486,7 +505,7 @@ void draw_notices(float height) {
         const float pad = 12 * k;
         const float thumb_h = 54 * k;
         const float thumb_w = std::clamp(thumb_h * float(shot_w) / float(shot_h), 54 * k, 128 * k);
-        const char* label = "Screenshot Saved";
+        const char* label = text(Message::ScreenshotSaved);
         const ImVec2 ts = f->CalcTextSizeA(fs, 320 * k, 320 * k, label);
         const float card_w = pad + 5 * k + thumb_w + 14 * k + ts.x + pad * 1.3f;
         const float card_h = thumb_h + pad * 2.0f;

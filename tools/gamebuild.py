@@ -101,7 +101,7 @@ class Kit:
         if not self.cxx:
             return "none"
         try:
-            out = subprocess.run([self.cxx, "--version"], capture_output=True, text=True, timeout=60).stdout
+            out = subprocess.run([self.cxx, "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60).stdout
             return out.splitlines()[0] if out else "none"  # (the version line: the rest names the install folder)
         except OSError:
             return "none"
@@ -328,7 +328,7 @@ def compile_all(kit, gen, obj, jobs, done_before, share):
     def one(u):
         src, out, extra = u
         tmp = out + ".tmp"
-        r = subprocess.run([kit.cxx, *kit.cxxflags, *extra, "-c", src, "-o", tmp], capture_output=True, text=True)
+        r = subprocess.run([kit.cxx, *kit.cxxflags, *extra, "-c", src, "-o", tmp], capture_output=True, text=True, encoding="utf-8", errors="replace")
         if r.returncode:
             return src, r.stderr
         os.replace(tmp, out)
@@ -349,13 +349,13 @@ def compile_all(kit, gen, obj, jobs, done_before, share):
 def link(kit, objs, game_dir, work):
     tmp = os.path.join(work, LIB)
     rsp = os.path.join(work, "objects.rsp")
-    with open(rsp, "w") as f:
+    with open(rsp, "w", encoding="utf-8") as f:
         for o in objs:
             f.write('"' + o.replace("\\", "/") + '"\n')
     cmd = [kit.cxx, *kit.ldflags, "-o", tmp, "@" + rsp]
     if WIN:
         cmd.append("-Wl,-Map," + os.path.join(work, f"{GAME}_game.map").replace("\\", "/"))
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode:
         sys.stderr.write(r.stderr[-4000:])
         raise SystemExit("error: linking the game code failed")
